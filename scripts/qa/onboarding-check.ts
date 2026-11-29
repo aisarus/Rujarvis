@@ -20,7 +20,7 @@
  *
  *   node build.mjs && electron dist/qa/onboarding-check.cjs
  */
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -62,7 +62,7 @@ async function main(): Promise<number> {
   const файл = path.join(папка, 'settings.json');
   if (existsSync(настоящие.settings)) copyFileSync(настоящие.settings, файл);
   const settings = new SettingsStore(файл);
-  settings.update({ onboarded: false, language: 'ru', whisperModel: whisper, voiceId: голос });
+  settings.update({ onboarded: false, language: 'ru', notesLanguage: '', whisperModel: whisper, voiceId: голос });
 
   let закончен = false;
   openSettingsWindow({
@@ -137,6 +137,41 @@ async function main(): Promise<number> {
     if (!(await дождаться(ru.onboardingTitle))) return { вид: 'не прошло', что: `после «Русский» заголовок «${await заголовок()}»` };
     return { вид: 'прошло', что: `${en.onboardingTitle} → ${ru.onboardingTitle}` };
   });
+  const выбранКонспект = (): Promise<string> =>
+    js<string>(`[...document.querySelectorAll('#notes-language [data-notes]')].filter((b) => b.classList.contains('selected')).map((b) => b.dataset.notes).join(',')`);
+  // Настройка пишется в главном процессе раньше, чем страница перерисуется, — ждём обоих.
+  const ждатьНастроек = async (годится: () => boolean, выбор?: string): Promise<boolean> => {
+    const конец = Date.now() + 5_000;
+    while (Date.now() < конец && !(годится() && (выбор === undefined || (await выбранКонспект()) === выбор))) await подождать(100);
+    return годится() && (выбор === undefined || (await выбранКонспект()) === выбор);
+  };
+  await шаг('язык конспектов: свой выбор, интерфейс его не уводит', async () => {
+    const страница = await текст();
+    if (!страница.includes(ru.interfaceLanguage) || !страница.includes(ru.notesLanguage)) {
+      return { вид: 'не прошло', что: `на первом шаге нет «${ru.interfaceLanguage}» и «${ru.notesLanguage}»: ${страница.slice(0, 200)}` };
+    }
+    if ((await выбранКонспект()) !== 'ru') return { вид: 'не прошло', что: `не выбран — должен идти за интерфейсом (ru), выбрано «${await выбранКонспект()}»` };
+    await нажать('[data-lang=en]');
+    if (!(await дождаться(en.onboardingTitle))) return { вид: 'не прошло', что: `после English заголовок «${await заголовок()}»` };
+    if (!(await ждатьНастроек(() => settings.get().notesLanguage === '', 'en'))) {
+      return { вид: 'не прошло', что: `интерфейс English, а конспект «${await выбранКонспект()}», notesLanguage «${settings.get().notesLanguage}»` };
+    }
+    await нажать('#notes-language [data-notes=ru]');
+    if (!(await ждатьНастроек(() => settings.get().notesLanguage === 'ru', 'ru'))) return { вид: 'не прошло', что: `«Русский» у конспекта не записался: «${settings.get().notesLanguage}», выбрано «${await выбранКонспект()}»` };
+    if ((await заголовок()) !== en.onboardingTitle) return { вид: 'не прошло', что: `выбор конспекта сменил интерфейс: «${await заголовок()}»` };
+    await нажать('[data-lang=ru]');
+    if (!(await дождаться(ru.onboardingTitle))) return { вид: 'не прошло', что: `после «Русский» заголовок «${await заголовок()}»` };
+    if ((await выбранКонспект()) !== 'ru') return { вид: 'не прошло', что: `интерфейс снова русский, а выбранный конспект сбился: «${await выбранКонспект()}»` };
+    await нажать('#notes-language [data-notes=en]');
+    if (!(await ждатьНастроек(() => settings.get().notesLanguage === 'en', 'en'))) return { вид: 'не прошло', что: `English у конспекта не записался: «${settings.get().notesLanguage}», выбрано «${await выбранКонспект()}»` };
+    if (settings.get().language !== 'ru') {
+      return { вид: 'не прошло', что: `ждали интерфейс ru и конспект en, а «${settings.get().language}» и «${await выбранКонспект()}»` };
+    }
+    // --shot=файл.png — снимок шага, чтобы посмотреть его глазами.
+    const снимок = process.argv.find((a) => a.startsWith('--shot='))?.slice('--shot='.length);
+    if (снимок) writeFileSync(снимок, (await окно.webContents.capturePage()).toPNG());
+    return { вид: 'прошло', что: 'не выбран — за интерфейсом; выбран — держится: интерфейс ru, конспект en' };
+  });
   await шаг('«Далее» → агенты: Claude Code и Codex', async () => {
     const итог = await далее(ru.stepAgent);
     if (итог.вид !== 'прошло') return итог;
@@ -184,6 +219,22 @@ async function main(): Promise<number> {
       ? { вид: 'прошло', что: 'onboarded = true, окно закрыто' }
       : { вид: 'не прошло', что: `закончен: ${закончен}, onboarded: ${settings.get().onboarded}, окно закрыто: ${окно.isDestroyed()}` };
   });
+  await шаг('настройки → «Общие»: язык конспектов из мастера на месте', async () => {
+    openSettingsWindow({
+      settings,
+      paths: { ...настоящие, settings: файл },
+      onFinished: () => undefined,
+      onSettingsChanged: () => undefined,
+    });
+    const новое = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
+    if (!новое) return { вид: 'не прошло', что: 'настройки не открылись' };
+    окно = новое;
+    if (!(await дождаться(ru.tabGeneral))) return { вид: 'не прошло', что: `заголовок «${await заголовок()}», ждали «${ru.tabGeneral}»` };
+    const выбрано = await выбранКонспект();
+    return выбрано === 'en' && settings.get().notesLanguage === 'en'
+      ? { вид: 'прошло', что: `«${ru.notesLanguage}»: English` }
+      : { вид: 'не прошло', что: `на «Общих» выбрано «${выбрано}», в настройках «${settings.get().notesLanguage}»` };
+  });
 
   // Где распознаётся речь — уже в обычных настройках. До 28.09.2026 облако
   // включалось само от ключа в системе, и звук уходил наружу без ведома
@@ -201,16 +252,6 @@ async function main(): Promise<number> {
     return settings.get().cloudSpeech === облако;
   };
   await шаг('настройки → «Речь»: первой — где распознаётся речь, по умолчанию этот компьютер', async () => {
-    openSettingsWindow({
-      settings,
-      paths: { ...настоящие, settings: файл },
-      onFinished: () => undefined,
-      onSettingsChanged: () => undefined,
-    });
-    const новое = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
-    if (!новое) return { вид: 'не прошло', что: 'настройки не открылись' };
-    окно = новое;
-    if (!(await дождаться(ru.tabGeneral))) return { вид: 'не прошло', что: `заголовок «${await заголовок()}», ждали «${ru.tabGeneral}»` };
     const вкладка = await js<string>(`(() => {
       const b = [...document.querySelectorAll('#nav button')].find((x) => x.textContent === ${JSON.stringify(ru.tabVoice)});
       if (!b) return 'нет вкладки';

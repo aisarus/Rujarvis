@@ -389,9 +389,9 @@ export interface LectureLanguages {
   notes: NotesLanguage;
 }
 
-/** Языки из настроек: язык лекций не задан — лекция на языке интерфейса, конспект — на нём всегда. */
-export function settingsLanguages(settings: { lectureLanguage: string; language: NotesLanguage }): LectureLanguages {
-  return { lecture: settings.lectureLanguage || settings.language, notes: settings.language };
+/** Языки из настроек: не заданные — язык интерфейса. */
+export function settingsLanguages(settings: { lectureLanguage: string; language: NotesLanguage; notesLanguage?: '' | NotesLanguage }): LectureLanguages {
+  return { lecture: settings.lectureLanguage || settings.language, notes: settings.notesLanguage || settings.language };
 }
 
 /** Свои языки курса, а чего у курса нет — из настроек. Курс не известен — настройки целиком. */

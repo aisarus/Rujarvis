@@ -13,7 +13,7 @@ import { lectureLanguagesFor, listCourses, listLectures, settingsLanguages } fro
 import { brainFromArgs, createSummarizer, setBrain } from '../jarvis/lecture/summarize';
 import { lectureFolder } from '../jarvis/lecture/vault';
 import { jarvisOutputDir, jarvisPaths } from '../jarvis/setup/paths';
-import { SettingsStore } from '../jarvis/setup/settings';
+import { SettingsStore, settingsNotesLanguage } from '../jarvis/setup/settings';
 import { prepareLecture } from '../jarvis/study/prepare';
 import { studyRoot } from '../jarvis/study/service';
 import { StudyStore } from '../jarvis/study/store';
@@ -22,13 +22,13 @@ async function main(): Promise<void> {
   const paths = jarvisPaths();
   const settings = new SettingsStore(paths.settings).get();
   setBrain(() => brainFromArgs(process.argv, settings.brain));
-  const notes = settings.language;
+  const notes = settingsNotesLanguage(settings);
   const store = new StudyStore(studyRoot(paths.data));
   const заново = process.argv.includes('--again');
 
   let заметки = process.argv.slice(2).filter((a) => !a.startsWith('-'));
   if (заметки.length === 0) {
-    const результаты = settings.outputDir || jarvisOutputDir(process.env, undefined, notes === 'en' ? 'Jarvis' : 'Джарвис');
+    const результаты = settings.outputDir || jarvisOutputDir(process.env, undefined, settings.language === 'en' ? 'Jarvis' : 'Джарвис');
     const { folder } = lectureFolder(результаты, notes);
     заметки = listCourses(folder)
       .flatMap((курс) => listLectures(folder, курс))

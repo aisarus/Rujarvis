@@ -223,6 +223,9 @@ describe('курсы', () => {
     const настройки = settingsLanguages({ lectureLanguage: 'he', language: 'ru' });
     expect(настройки).toEqual({ lecture: 'he', notes: 'ru' });
     expect(settingsLanguages({ lectureLanguage: '', language: 'en' })).toEqual({ lecture: 'en', notes: 'en' });
+    // Свой язык конспектов — не язык интерфейса; лекция по-прежнему на языке интерфейса.
+    expect(settingsLanguages({ lectureLanguage: '', language: 'ru', notesLanguage: 'en' })).toEqual({ lecture: 'ru', notes: 'en' });
+    expect(settingsLanguages({ lectureLanguage: 'he', language: 'en', notesLanguage: '' })).toEqual({ lecture: 'he', notes: 'en' });
 
     expect(readCourseInfo(root, 'English Literature')).toMatchObject({ language: 'en', notesLanguage: 'en' });
     expect(courseLanguages(readCourseInfo(root, 'English Literature'), настройки)).toEqual({ lecture: 'en', notes: 'en' });

@@ -26,7 +26,7 @@ import { openStudyWindow, studyWindowForCheck } from '../../app/studyWindow';
 import { brainFromArgs, createSummarizer, setBrain } from '../../jarvis/lecture/summarize';
 import { lectureFolder } from '../../jarvis/lecture/vault';
 import { jarvisOutputDir, jarvisPaths } from '../../jarvis/setup/paths';
-import { SettingsStore } from '../../jarvis/setup/settings';
+import { SettingsStore, settingsNotesLanguage } from '../../jarvis/setup/settings';
 import { StudyService, studyRoot } from '../../jarvis/study/service';
 import { StudyStore } from '../../jarvis/study/store';
 
@@ -80,8 +80,8 @@ void app.whenReady().then(async () => {
   const копия = mkdtempSync(path.join(os.tmpdir(), 'jarvis-study-copy-'));
   cpSync(настоящие, копия, { recursive: true });
   const звукЦел = формулыВКопию(копия);
-  const vault = lectureFolder(settings.outputDir || jarvisOutputDir(process.env, app.getPath('desktop'), settings.language === 'en' ? 'Jarvis' : 'Джарвис'), settings.language).folder;
-  const service = new StudyService({ store: new StudyStore(копия), vaultRoot: () => vault, notes: settings.language, summarize: createSummarizer() });
+  const vault = lectureFolder(settings.outputDir || jarvisOutputDir(process.env, app.getPath('desktop'), settings.language === 'en' ? 'Jarvis' : 'Джарвис'), settingsNotesLanguage(settings)).folder;
+  const service = new StudyService({ store: new StudyStore(копия), vaultRoot: () => vault, notes: settingsNotesLanguage(settings), summarize: createSummarizer() });
 
   const ошибки: string[] = [];
   const запись: boolean[] = [];

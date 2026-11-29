@@ -18,7 +18,7 @@ import { createSummarizer } from '../jarvis/lecture/summarize';
 import { tr } from '../jarvis/locale/language';
 import type { JarvisPaths } from '../jarvis/setup/paths';
 import { jarvisOutputDir } from '../jarvis/setup/paths';
-import type { AppSettings } from '../jarvis/setup/settings';
+import { settingsNotesLanguage, type AppSettings } from '../jarvis/setup/settings';
 import { prepareLecture, prepareMaterial } from '../jarvis/study/prepare';
 import { agentEnv } from '../jarvis/backends/subscriptionEnv';
 import { FORMULA_MODEL_ENV } from '../jarvis/lecture/tidy';
@@ -58,7 +58,7 @@ function папкаЛекций(): string {
   if (!настройка) throw new Error('учёба не настроена');
   const s = настройка.settings();
   const результаты = s.outputDir || jarvisOutputDir(process.env, app.getPath('desktop'), s.language === 'en' ? 'Jarvis' : 'Джарвис');
-  return lectureFolder(результаты, s.language).folder;
+  return lectureFolder(результаты, settingsNotesLanguage(s)).folder;
 }
 
 function хранилище(): StudyStore {
@@ -74,7 +74,10 @@ export function studyService(): StudyService {
       store: хранилище(),
       vaultRoot: папкаЛекций,
       summarize: createSummarizer({ log: (строка) => console.log(`[jarvis:study] ${строка}`) }),
-      notes: settings().language,
+      // Геттером: служба живёт всё время, а язык конспектов меняют в настройках на ходу.
+      get notes() {
+        return settingsNotesLanguage(settings());
+      },
       languages: () => settingsLanguages(settings()),
       trash: (file) => shell.trashItem(file),
       busy: курсЗанят,

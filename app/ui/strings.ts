@@ -55,7 +55,6 @@ const ru = {
   reset: 'По умолчанию',
 
   stepLanguage: 'Язык',
-  stepLanguageHint: 'На каком языке вы будете говорить с Джарвисом. Сменить можно в любой момент.',
   stepAgent: 'Claude Code или Codex',
   stepAgentHint:
     'Работу — код, файлы, экран, браузер — делает агент по вашей подписке: Claude Code или Codex, на выбор. Хватит одного, можно оба: тогда второй подхватит, если у первого кончится квота. Джарвис не хранит ключей и не читает токены — вход выполняется в самом агенте.',
@@ -217,7 +216,12 @@ const ru = {
   recordingsKeepHint: 'Запись пары — около 280 МБ, за семестр набегает 15–20 ГБ. Удаляется только звук, насовсем; конспект, расшифровка и вопросы остаются. Звук лекции без расшифровки не удаляется: по нему её можно расшифровать заново. Удалить сразу — в окне «Учёба».',
   lectureLanguage: 'Язык лекций',
   lectureLanguageSame: 'Как язык интерфейса',
-  lectureLanguageHint: 'На каком языке говорит лектор. Конспект пишется на языке интерфейса, а термины — в скобках, как их сказал лектор. У курса может быть свой язык лекций и конспекта — в окне «Учёба», на странице курса. Для иврита есть точная модель — ставится ниже, в «Распознавании лекций».',
+  lectureLanguageHint: 'На каком языке говорит лектор. Конспект пишется на языке конспектов, а термины — в скобках, как их сказал лектор. У курса может быть свой язык лекций и конспекта — в окне «Учёба», на странице курса. Для иврита есть точная модель — ставится ниже, в «Распознавании лекций».',
+  interfaceLanguage: 'Язык интерфейса',
+  interfaceLanguageHint: 'Приложение, плашка, эта настройка — и язык, на котором вы говорите с Джарвисом. Сменить можно в любой момент.',
+  interfaceLanguageHintNotes: 'Приложение, плашка и эта настройка. Сменить можно в любой момент.',
+  notesLanguage: 'Язык конспектов',
+  notesLanguageHint: 'На нём Джарвис пишет конспекты лекций, вопросы в «Учёбе» и разбор документов; термины лектора остаются в скобках, как он их сказал. У курса может быть свой язык — в окне «Учёба».',
   lectureStt: 'Распознавание лекций',
   lectureSttReady: 'Стоит: конспект пишется прямо во время лекции.',
   lectureSttGeneral: 'Конспект пишется общим распознаванием. Для языка лекций есть модель точнее — её можно поставить.',
@@ -329,7 +333,6 @@ const en: UiStrings = {
   reset: 'Default',
 
   stepLanguage: 'Language',
-  stepLanguageHint: 'The language you will speak to Jarvis in. You can change it any time.',
   stepAgent: 'Claude Code or Codex',
   stepAgentHint:
     'The work — code, files, screen, browser — is done by an agent on your subscription: Claude Code or Codex, your choice. One is enough, both is fine: then the second takes over when the first runs out of quota. Jarvis stores no keys and reads no tokens — you sign in inside the agent itself.',
@@ -477,7 +480,12 @@ const en: UiStrings = {
   recordingsKeepHint: 'A class recording is about 280 MB; a semester adds up to 15–20 GB. Only the audio is deleted, permanently; the notes, transcript and questions stay. Audio of a lecture without a transcript is kept: the lecture can be transcribed again from it. To delete now, use the Study window.',
   lectureLanguage: 'Lecture language',
   lectureLanguageSame: 'Same as the interface',
-  lectureLanguageHint: 'The language the lecturer speaks. Notes are written in the interface language, with terms in parentheses as the lecturer said them. A course can have its own lecture and notes language — in the Study window, on the course page. Hebrew has a dedicated, more accurate model; install it below, in "Lecture recognition".',
+  interfaceLanguage: 'Interface language',
+  interfaceLanguageHint: 'The app, the status pill, this setup — and the language you speak to Jarvis in. You can change it any time.',
+  interfaceLanguageHintNotes: 'The app, the status pill and this setup. You can change it any time.',
+  notesLanguage: 'Notes language',
+  notesLanguageHint: 'Jarvis writes lecture notes, Study questions and document breakdowns in it; the lecturer\'s terms stay in parentheses as they said them. A course can have its own language — in the Study window.',
+  lectureLanguageHint: 'The language the lecturer speaks. Notes are written in the notes language, with terms in parentheses as the lecturer said them. A course can have its own lecture and notes language — in the Study window, on the course page. Hebrew has a dedicated, more accurate model; install it below, in "Lecture recognition".',
   lectureStt: 'Lecture recognition',
   lectureSttReady: 'Installed: notes are written live during the lecture.',
   lectureSttGeneral: 'Notes use the general recognition. There is a more accurate model for the lecture language; you can install it.',

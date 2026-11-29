@@ -388,15 +388,53 @@ function notesStyleCard() {
   return node;
 }
 
+// Каждая кнопка языка подписана на своём языке: человек может не читать на
+// том, который выбран сейчас.
 function languageChoice() {
-  const node = el(`<div class="choice">
-    <button data-lang="ru"><b>Русский</b><span>«Джарвис, открой браузер»</span></button>
-    <button data-lang="en"><b>English</b><span>"Jarvis, open the browser"</span></button>
+  const [ru, en] = notesOnly()
+    ? ['Приложение и плашка по-русски', 'The app and the pill in English']
+    : ['«Джарвис, открой браузер»', '"Jarvis, open the browser"'];
+  const node = el(`<div class="choice" id="interface-language">
+    <button data-lang="ru"><b>Русский</b><span>${ru}</span></button>
+    <button data-lang="en"><b>English</b><span>${en}</span></button>
   </div>`);
   for (const button of node.querySelectorAll('button')) {
-    button.classList.toggle('selected', button.dataset.lang === data.settings.language);
+    const selected = button.dataset.lang === data.settings.language;
+    button.classList.toggle('selected', selected);
+    button.setAttribute('aria-pressed', String(selected));
     button.onclick = () => update({ language: button.dataset.lang });
   }
+  return node;
+}
+
+/** Пока язык конспектов не выбран, он идёт за языком интерфейса. */
+function notesLanguageChoice() {
+  const current = data.settings.notesLanguage || data.settings.language;
+  const node = el(`<div class="choice" id="notes-language">
+    <button data-notes="ru"><b>Русский</b><span>Конспекты в папке «Лекции»</span></button>
+    <button data-notes="en"><b>English</b><span>Notes in the “Lectures” folder</span></button>
+  </div>`);
+  for (const button of node.querySelectorAll('button')) {
+    const selected = button.dataset.notes === current;
+    button.classList.toggle('selected', selected);
+    button.setAttribute('aria-pressed', String(selected));
+    button.onclick = () => update({ notesLanguage: button.dataset.notes });
+  }
+  return node;
+}
+
+function languagesBlock() {
+  const s = t();
+  const node = el(`<div>
+    <label class="field">${s.interfaceLanguage}</label>
+    <p class="hint" style="margin:0 0 8px">${notesOnly() ? s.interfaceLanguageHintNotes : s.interfaceLanguageHint}</p>
+  </div>`);
+  node.append(
+    languageChoice(),
+    el(`<label class="field" style="margin-top:18px">${s.notesLanguage}</label>`),
+    el(`<p class="hint" style="margin:0 0 8px">${s.notesLanguageHint}</p>`),
+    notesLanguageChoice(),
+  );
   return node;
 }
 
@@ -539,7 +577,7 @@ function renderWizard(main) {
   main.append(el(`<h1>${titles[name][0]}</h1>`), el(`<p class="hint">${titles[name][1]}</p>`));
 
   if (name === 'language') {
-    main.append(languageChoice());
+    main.append(languagesBlock());
     main.append(el('<div style="height:14px"></div>'), editionCard());
     main.append(appearanceCard());
   }
@@ -886,7 +924,7 @@ function renderSettings(main, nav) {
   main.append(el(`<h1>${labels[tab]}</h1>`));
 
   if (tab === 'general') {
-    main.append(el(`<p class="hint">${s.stepLanguageHint}</p>`), languageChoice());
+    main.append(languagesBlock());
     main.append(el('<div style="height:14px"></div>'), editionCard());
     main.append(appearanceCard());
     main.append(notesStyleCard());

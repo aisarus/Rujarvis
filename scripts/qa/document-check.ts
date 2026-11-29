@@ -21,7 +21,7 @@ import { listCourses, readCourseInfo, writeCourseInfo } from '../../jarvis/lectu
 import { brainFromArgs, brainOrder } from '../../jarvis/lecture/summarize';
 import { lectureFolder } from '../../jarvis/lecture/vault';
 import { jarvisOutputDir, jarvisPaths } from '../../jarvis/setup/paths';
-import { SettingsStore } from '../../jarvis/setup/settings';
+import { SettingsStore, settingsNotesLanguage } from '../../jarvis/setup/settings';
 
 async function main(): Promise<number> {
   const файл = process.argv.slice(2).find((a) => !a.startsWith('--'));
@@ -36,8 +36,9 @@ async function main(): Promise<number> {
     return 2;
   }
   // Курсы — из настоящего хранилища, чтобы модели было из чего выбирать; пишем — во временную.
-  const настоящие = lectureFolder(settings.outputDir || jarvisOutputDir(process.env, undefined, settings.language === 'en' ? 'Jarvis' : 'Джарвис'), settings.language).folder;
-  const root = path.join(mkdtempSync(path.join(os.tmpdir(), 'jarvis-doc-check-')), settings.language === 'en' ? 'Lectures' : 'Лекции');
+  const notes = settingsNotesLanguage(settings);
+  const настоящие = lectureFolder(settings.outputDir || jarvisOutputDir(process.env, undefined, settings.language === 'en' ? 'Jarvis' : 'Джарвис'), notes).folder;
+  const root = path.join(mkdtempSync(path.join(os.tmpdir(), 'jarvis-doc-check-')), notes === 'en' ? 'Lectures' : 'Лекции');
   for (const курс of existsSync(настоящие) ? listCourses(настоящие) : []) {
     const инфо = readCourseInfo(настоящие, курс);
     writeCourseInfo(root, курс, { hebrew: инфо.hebrew ?? '' });
@@ -54,7 +55,7 @@ async function main(): Promise<number> {
     const { filed, manifest } = await processDocument({
       file: файл,
       root,
-      notes: settings.language,
+      notes,
       agent: агенты.reduce((первый, второй) => withFallbackAgent(первый, второй, log)),
       log,
     });

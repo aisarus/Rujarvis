@@ -34,7 +34,7 @@ import { FORMULA_MODEL_ENV } from '../../jarvis/lecture/tidy';
 import { lectureFolder, obsidianState, type ObsidianState } from '../../jarvis/lecture/vault';
 import { setLanguage } from '../../jarvis/locale/language';
 import { jarvisOutputDir, jarvisPaths } from '../../jarvis/setup/paths';
-import { SettingsStore } from '../../jarvis/setup/settings';
+import { SettingsStore, settingsNotesLanguage } from '../../jarvis/setup/settings';
 import { StudyService } from '../../jarvis/study/service';
 import { StudyStore } from '../../jarvis/study/store';
 
@@ -115,7 +115,7 @@ void app.whenReady().then(async () => {
   const service = new StudyService({
     store: new StudyStore(path.join(корень, 'data', 'study')),
     vaultRoot: () => папкаЛекций,
-    notes: en ? 'en' : settings.language,
+    notes: en ? 'en' : settingsNotesLanguage(settings),
     summarize: async (prompt) => {
       вызовов += 1;
       const начало = Date.now();

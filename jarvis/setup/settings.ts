@@ -119,10 +119,12 @@ export interface AppSettings {
   bigMode: boolean;
   /**
    * Язык лекций для конспекта — код, который понимает Whisper («ru», «en»,
-   * «he»…). Пусто — язык интерфейса. Конспект пишется на языке интерфейса;
-   * если лекция на другом, термины идут в скобках так, как их сказал лектор.
+   * «he»…). Пусто — язык интерфейса. Если конспект на другом языке, термины
+   * идут в скобках так, как их сказал лектор.
    */
   lectureLanguage: string;
+  /** Язык конспектов, «Учёбы» и разбора документов. Пусто — язык интерфейса. */
+  notesLanguage: '' | Language;
   /** Вид окон и плашки. */
   look: Look;
   /** Светлая, тёмная или как в системе — для всех окон сразу. */
@@ -155,6 +157,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   speechVolume: 1,
   bigMode: false,
   lectureLanguage: '',
+  notesLanguage: '',
   look: 'ring',
   theme: 'system',
   notesStyle: 'razbor',
@@ -163,6 +166,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   edition: 'full',
   brain: 'auto',
 };
+
+/** На каком языке пишутся конспекты: свой выбор — или язык интерфейса. */
+export function settingsNotesLanguage(settings: Pick<AppSettings, 'language' | 'notesLanguage'>): Language {
+  return settings.notesLanguage || settings.language;
+}
 
 /** Пределы, за которые голосовая настройка не уводит. */
 export const SPEECH_SPEED_RANGE = { min: 0.5, max: 2, step: 0.15 } as const;
@@ -222,6 +230,7 @@ export function normaliseSettings(raw: unknown): AppSettings {
     bigMode: input.bigMode === true,
     // Только код языка: всё прочее ушло бы в запрос к серверу распознавания.
     lectureLanguage: /^[a-z]{2,3}$/u.test(text('lectureLanguage', '').toLowerCase()) ? text('lectureLanguage', '').toLowerCase() : '',
+    notesLanguage: input.notesLanguage === 'ru' || input.notesLanguage === 'en' ? input.notesLanguage : '',
     look: LOOKS.includes(input.look as Look) ? (input.look as Look) : DEFAULT_SETTINGS.look,
     theme: THEMES.includes(input.theme as ThemeChoice) ? (input.theme as ThemeChoice) : DEFAULT_SETTINGS.theme,
     notesStyle: NOTES_STYLES.includes(input.notesStyle as NotesStyle) ? (input.notesStyle as NotesStyle) : DEFAULT_SETTINGS.notesStyle,

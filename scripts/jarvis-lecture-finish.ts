@@ -13,17 +13,17 @@ import { findAbandonedLectures, recoverLecture } from '../jarvis/lecture/recover
 import { brainFromArgs, createFinalSummarizer, createSummarizer, setBrain } from '../jarvis/lecture/summarize';
 import { lectureFolder } from '../jarvis/lecture/vault';
 import { jarvisOutputDir, jarvisPaths } from '../jarvis/setup/paths';
-import { SettingsStore } from '../jarvis/setup/settings';
+import { SettingsStore, settingsNotesLanguage } from '../jarvis/setup/settings';
 
 async function main(): Promise<void> {
   const paths = jarvisPaths();
   const settings = new SettingsStore(paths.settings).get();
   setBrain(() => brainFromArgs(process.argv, settings.brain));
-  const notes = settings.language;
+  const notes = settingsNotesLanguage(settings);
   // Папка результатов — как у приложения: «Jarvis» у английского интерфейса.
   // Рабочий стол, перенесённый в OneDrive, скрипт без Electron не знает —
   // тогда путь к заметке передаётся аргументом.
-  const результаты = settings.outputDir || jarvisOutputDir(process.env, undefined, notes === 'en' ? 'Jarvis' : 'Джарвис');
+  const результаты = settings.outputDir || jarvisOutputDir(process.env, undefined, settings.language === 'en' ? 'Jarvis' : 'Джарвис');
   const { folder: root } = lectureFolder(результаты, notes);
 
   const заметка = process.argv.slice(2).find((a) => !a.startsWith('-')) ?? findAbandonedLectures(root).at(-1);

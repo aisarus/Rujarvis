@@ -81,6 +81,7 @@ import {
   DEFAULT_SETTINGS,
   SPEECH_SPEED_RANGE,
   SPEECH_VOLUME_RANGE,
+  settingsNotesLanguage,
   type AppSettings,
   type SettingsStore,
 } from '../jarvis/setup/settings';
@@ -540,7 +541,7 @@ function настройкиЛекции(): LectureStartOptions {
     home: PATHS.home,
     // Пусто в настройках — лекция на языке интерфейса.
     lectureLanguage: settings().lectureLanguage || settings().language,
-    notesLanguage: settings().language,
+    notesLanguage: settingsNotesLanguage(settings()),
     notesStyle: settings().notesStyle,
     outputDir:
       settings().outputDir ||
@@ -601,7 +602,7 @@ async function конспектПоФайлу(file: string | null, сообщи�
 function документы(сообщить: (текст: string) => Promise<void> | void) {
   return {
     outputDir: () => настройкиЛекции().outputDir,
-    notes: () => (settings().language === 'en' ? ('en' as const) : ('ru' as const)),
+    notes: () => settingsNotesLanguage(settings()),
     say: (текст: string) => void сообщить(текст),
   };
 }
