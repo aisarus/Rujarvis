@@ -463,7 +463,10 @@ describe('служба учёбы: сегодня, квиз, карточки, �
     expect(s.course('Микро')).toMatchObject({ language: undefined, notesLanguage: undefined });
     expect(await readFile(path.join(vault, 'Микро', 'Микро.md'), 'utf8')).not.toMatch(/язык|конспект/u);
     expect(() => s.setCourseLanguages('Микро', 'english', '')).toThrow(/язык лекций/u);
-    expect(() => s.setCourseLanguages('Микро', '', 'he')).toThrow(/по-русски или по-английски/u);
+    expect(() => s.setCourseLanguages('Микро', '', 'iw')).toThrow(/по-русски, по-английски или на иврите/u);
+    // Тестер 29.11.2026: новый курс с конспектом на иврите падал «notes are written in Russian or English».
+    expect(s.createCourse('שנה א', { language: 'he', notesLanguage: 'he' })).toBe('שנה א');
+    expect(s.course('שנה א')).toMatchObject({ language: 'he', notesLanguage: 'he' });
     expect(s.createCourse('English Literature', { language: 'en', notesLanguage: 'en' })).toBe('English Literature');
     expect(s.course('English Literature')).toMatchObject({ language: 'en', notesLanguage: 'en' });
   });

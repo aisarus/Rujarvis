@@ -542,7 +542,9 @@ export function writeCourseInfo(root: string, course: string, patch: CoursePatch
   }
   if (patch.notesLanguage !== undefined) {
     const язык = patch.notesLanguage.trim().toLowerCase();
-    if (язык && язык !== 'ru' && язык !== 'en') throw new Error(tr(`конспект пишется по-русски или по-английски, а не «${patch.notesLanguage}»`, `notes are written in Russian or English, not "${patch.notesLanguage}"`));
+    if (язык && !NOTES_LANGUAGES.some((я) => я === язык)) {
+      throw new Error(tr(`конспект пишется по-русски, по-английски или на иврите, а не «${patch.notesLanguage}»`, `notes are written in Russian, English or Hebrew, not "${patch.notesLanguage}"`));
+    }
     поставить(['конспект', 'notes'], язык || null);
   }
   if (patch.lecturer !== undefined) поставить(['лектор', 'lecturer'], patch.lecturer.trim() ? вЯмл(patch.lecturer.trim()) : null);
