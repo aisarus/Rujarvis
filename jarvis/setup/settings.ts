@@ -15,7 +15,7 @@ import { DEFAULT_WHISPER_MODEL, WHISPER_MODEL_IDS, type WhisperModelId } from '.
 import { DEFAULT_VOICE, VOICES } from '../voice/tts';
 
 import type { Language } from '../locale/language';
-import { NOTES_STYLES, type NotesStyle } from '../notes/style';
+import { NOTES_LANGUAGES, NOTES_STYLES, type NotesLanguage, type NotesStyle } from '../notes/style';
 
 export type { Language, NotesStyle };
 
@@ -124,7 +124,7 @@ export interface AppSettings {
    */
   lectureLanguage: string;
   /** Язык конспектов, «Учёбы» и разбора документов. Пусто — язык интерфейса. */
-  notesLanguage: '' | Language;
+  notesLanguage: '' | NotesLanguage;
   /** Вид окон и плашки. */
   look: Look;
   /** Светлая, тёмная или как в системе — для всех окон сразу. */
@@ -168,7 +168,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 };
 
 /** На каком языке пишутся конспекты: свой выбор — или язык интерфейса. */
-export function settingsNotesLanguage(settings: Pick<AppSettings, 'language' | 'notesLanguage'>): Language {
+export function settingsNotesLanguage(settings: Pick<AppSettings, 'language' | 'notesLanguage'>): NotesLanguage {
   return settings.notesLanguage || settings.language;
 }
 
@@ -230,7 +230,7 @@ export function normaliseSettings(raw: unknown): AppSettings {
     bigMode: input.bigMode === true,
     // Только код языка: всё прочее ушло бы в запрос к серверу распознавания.
     lectureLanguage: /^[a-z]{2,3}$/u.test(text('lectureLanguage', '').toLowerCase()) ? text('lectureLanguage', '').toLowerCase() : '',
-    notesLanguage: input.notesLanguage === 'ru' || input.notesLanguage === 'en' ? input.notesLanguage : '',
+    notesLanguage: NOTES_LANGUAGES.find((я) => я === input.notesLanguage) ?? '',
     look: LOOKS.includes(input.look as Look) ? (input.look as Look) : DEFAULT_SETTINGS.look,
     theme: THEMES.includes(input.theme as ThemeChoice) ? (input.theme as ThemeChoice) : DEFAULT_SETTINGS.theme,
     notesStyle: NOTES_STYLES.includes(input.notesStyle as NotesStyle) ? (input.notesStyle as NotesStyle) : DEFAULT_SETTINGS.notesStyle,

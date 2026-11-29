@@ -195,7 +195,7 @@ export async function finishFromTranscript(options: FinishFromTranscriptOptions)
     const ответ = await раздел(сМетками(свои), i);
     if (ответ.ошибка) continue;
     // Заглушка — заголовок и строка причины до пустой строки; что человек дописал ниже, остаётся.
-    const заглушка = /^### .*\r?\n> (?:Раздел не собрался|This section failed) \([\s\S]*?(?=\r?\n\r?\n|$(?![\s\S]))/mu;
+    const заглушка = /^### .*\r?\n> (?:Раздел не собрался|This section failed|החלק הזה לא נכתב) \([\s\S]*?(?=\r?\n\r?\n|$(?![\s\S]))/mu;
     const новый = ответ.текст ? withRange(ответ.текст, время.from * 1000, время.to * 1000) : '';
     части[i] = часть.replace(заглушка, новый);
     if (новый) {

@@ -162,6 +162,9 @@ async function main(): Promise<number> {
     await нажать('[data-lang=ru]');
     if (!(await дождаться(ru.onboardingTitle))) return { вид: 'не прошло', что: `после «Русский» заголовок «${await заголовок()}»` };
     if ((await выбранКонспект()) !== 'ru') return { вид: 'не прошло', что: `интерфейс снова русский, а выбранный конспект сбился: «${await выбранКонспект()}»` };
+    await нажать('#notes-language [data-notes=he]');
+    if (!(await ждатьНастроек(() => settings.get().notesLanguage === 'he', 'he'))) return { вид: 'не прошло', что: `иврит у конспекта не записался: «${settings.get().notesLanguage}», выбрано «${await выбранКонспект()}»` };
+    if ((await заголовок()) !== ru.onboardingTitle) return { вид: 'не прошло', что: `иврит конспекта сменил интерфейс: «${await заголовок()}»` };
     await нажать('#notes-language [data-notes=en]');
     if (!(await ждатьНастроек(() => settings.get().notesLanguage === 'en', 'en'))) return { вид: 'не прошло', что: `English у конспекта не записался: «${settings.get().notesLanguage}», выбрано «${await выбранКонспект()}»` };
     if (settings.get().language !== 'ru') {
@@ -170,7 +173,7 @@ async function main(): Promise<number> {
     // --shot=файл.png — снимок шага, чтобы посмотреть его глазами.
     const снимок = process.argv.find((a) => a.startsWith('--shot='))?.slice('--shot='.length);
     if (снимок) writeFileSync(снимок, (await окно.webContents.capturePage()).toPNG());
-    return { вид: 'прошло', что: 'не выбран — за интерфейсом; выбран — держится: интерфейс ru, конспект en' };
+    return { вид: 'прошло', что: 'не выбран — за интерфейсом; выбран — держится; иврит выбирается: интерфейс ru, конспект en' };
   });
   await шаг('«Далее» → агенты: Claude Code и Codex', async () => {
     const итог = await далее(ru.stepAgent);

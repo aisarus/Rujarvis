@@ -17,7 +17,7 @@ import path from 'node:path';
 
 import { createCodexDocumentAgent } from '../../jarvis/documents/codexAgent';
 import { createClaudeDocumentAgent, processDocument, withFallbackAgent } from '../../jarvis/documents/pipeline';
-import { listCourses, readCourseInfo, writeCourseInfo } from '../../jarvis/lecture/courses';
+import { COURSE_WORDS, listCourses, readCourseInfo, writeCourseInfo } from '../../jarvis/lecture/courses';
 import { brainFromArgs, brainOrder } from '../../jarvis/lecture/summarize';
 import { lectureFolder } from '../../jarvis/lecture/vault';
 import { jarvisOutputDir, jarvisPaths } from '../../jarvis/setup/paths';
@@ -38,7 +38,7 @@ async function main(): Promise<number> {
   // Курсы — из настоящего хранилища, чтобы модели было из чего выбирать; пишем — во временную.
   const notes = settingsNotesLanguage(settings);
   const настоящие = lectureFolder(settings.outputDir || jarvisOutputDir(process.env, undefined, settings.language === 'en' ? 'Jarvis' : 'Джарвис'), notes).folder;
-  const root = path.join(mkdtempSync(path.join(os.tmpdir(), 'jarvis-doc-check-')), notes === 'en' ? 'Lectures' : 'Лекции');
+  const root = path.join(mkdtempSync(path.join(os.tmpdir(), 'jarvis-doc-check-')), COURSE_WORDS[notes].folder);
   for (const курс of existsSync(настоящие) ? listCourses(настоящие) : []) {
     const инфо = readCourseInfo(настоящие, курс);
     writeCourseInfo(root, курс, { hebrew: инфо.hebrew ?? '' });

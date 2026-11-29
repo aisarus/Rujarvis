@@ -20,6 +20,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 
+import { NOTES_LANGUAGES } from '../notes/style';
 import { writeFileAtomic } from './atomicWrite';
 import { COURSE_WORDS, parseFrontmatter } from './courses';
 import { parseGaps } from './retranscribe';
@@ -59,7 +60,7 @@ const РЕЧЬ = /^\*\*\[\d[\d:]*\]\*\*[ \t]+\S/mu;
 
 /** Расшифровка лекции и язык её подписей — по имени файла. */
 function расшифровкаК(база: string): { file: string; notes: NotesLanguage } | null {
-  for (const notes of ['ru', 'en'] as const) {
+  for (const notes of NOTES_LANGUAGES) {
     const file = `${база} — ${NOTES_WORDS[notes].transcriptFile}.md`;
     if (existsSync(file)) return { file, notes };
   }
@@ -141,10 +142,11 @@ export async function deleteRecording(record: Recording, now: Date = new Date())
   }
   await rm(record.audioFile, { force: true });
   const notes = расшифровкаК(path.join(path.dirname(record.notesFile), record.lecture))?.notes ?? 'ru';
-  const строка =
-    notes === 'en'
-      ? `*Lecture audio deleted on ${дата(now, notes)} to save disk space; the notes and transcript remain.*`
-      : `*Звук лекции удалён ${дата(now, notes)}, чтобы не занимать место: конспект и расшифровка остались.*`;
+  const строка = {
+    ru: `*Звук лекции удалён ${дата(now, notes)}, чтобы не занимать место: конспект и расшифровка остались.*`,
+    en: `*Lecture audio deleted on ${дата(now, notes)} to save disk space; the notes and transcript remain.*`,
+    he: `*הקלטת ההרצאה נמחקה ב-${дата(now, notes)} כדי לפנות מקום בדיסק; הסיכום והתמלול נשארו.*`,
+  }[notes];
   try {
     const текст = await readFile(record.notesFile, 'utf8');
     const имя = path.basename(record.audioFile).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');

@@ -33,7 +33,7 @@ you can study from that lecture in its Study window.
 - **Course files too.** A syllabus, an article, an assignment: drop the file and get
   a walkthrough in your language in Obsidian and questions on it in Study.
 
-Notes are in Russian or English. Lectures can be in Hebrew, English, Russian and
+Notes are in Russian, English or Hebrew. Lectures can be in Hebrew, English, Russian and
 other languages, with settings per course. What has been run live is Hebrew →
 Russian (see [honest status](#honest-status)).
 

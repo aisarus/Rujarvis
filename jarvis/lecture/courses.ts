@@ -22,8 +22,8 @@ import { rename } from 'node:fs/promises';
 import path from 'node:path';
 
 import { tr } from '../locale/language';
+import { NOTES_LANGUAGES, type NotesLanguage } from '../notes/style';
 import { writeFileAtomicSync } from './atomicWrite';
-import type { NotesLanguage } from './session';
 
 export interface LectureMeta {
   course: string;
@@ -44,13 +44,18 @@ export interface LectureMeta {
 const СВОЙСТВА = {
   ru: { course: 'курс', number: 'лекция', date: 'дата', start: 'начало', topic: 'тема', duration: 'длительность', formulas: 'формулы' },
   en: { course: 'course', number: 'lecture', date: 'date', start: 'start', topic: 'topic', duration: 'duration', formulas: 'formulas' },
+  // Свойства читает код, а он знает русские и английские ключи.
+  he: { course: 'course', number: 'lecture', date: 'date', start: 'start', topic: 'topic', duration: 'duration', formulas: 'formulas' },
 } as const;
 
 /** Слова папок и подписей — на языке конспекта. */
 export const COURSE_WORDS = {
   ru: { folder: 'Лекции', unsorted: 'Без курса', inbox: 'Входящие', transcriptSuffix: 'расшифровка', listStart: '%% список лекций ведёт Джарвис %%', listEnd: '%% конец списка %%' },
   en: { folder: 'Lectures', unsorted: 'Unsorted', inbox: 'Inbox', transcriptSuffix: 'transcript', listStart: '%% lecture list kept by Jarvis %%', listEnd: '%% end of list %%' },
+  he: { folder: 'הרצאות', unsorted: 'ללא קורס', inbox: 'תיבת נכנסים', transcriptSuffix: 'תמלול', listStart: '%% את רשימת ההרצאות מנהל Jarvis %%', listEnd: '%% סוף הרשימה %%' },
 } as const;
+
+const ВСЕ_СЛОВА = Object.values(COURSE_WORDS);
 
 /** Основы слов: регистр, ё и окончания не важны; предлоги и союзы — мимо. */
 export function courseStems(name: string): string[] {
@@ -294,7 +299,7 @@ function заметкаЛекции(имя: string, папка: string): boolean
   if (!имя.endsWith('.md')) return false;
   const база = имя.slice(0, -3);
   if (база === папка) return false;
-  return !база.endsWith(` — ${COURSE_WORDS.ru.transcriptSuffix}`) && !база.endsWith(` — ${COURSE_WORDS.en.transcriptSuffix}`);
+  return ВСЕ_СЛОВА.every((с) => !база.endsWith(` — ${с.transcriptSuffix}`));
 }
 
 /**
@@ -304,7 +309,7 @@ function заметкаЛекции(имя: string, папка: string): boolean
 export function listCourses(root: string): string[] {
   if (!existsSync(root)) return [];
   // «Входящие» — папка конвейера документов: туда кладут файлы на разбор.
-  const неКурсы = new Set<string>([COURSE_WORDS.ru.unsorted, COURSE_WORDS.en.unsorted, COURSE_WORDS.ru.inbox, COURSE_WORDS.en.inbox]);
+  const неКурсы = new Set<string>(ВСЕ_СЛОВА.flatMap((с) => [с.unsorted, с.inbox]));
   return readdirSync(root, { withFileTypes: true })
     .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !неКурсы.has(e.name))
     .map((e) => e.name)
@@ -347,9 +352,9 @@ export function coursePage(existing: string | null, course: string, lectures: re
   });
   const блок = (с: (typeof COURSE_WORDS)[NotesLanguage]): string => [с.listStart, ...пункты, с.listEnd].join('\n');
   if (existing) {
-    // Список ищется с пометками на обоих языках: у курса бывает свой язык
+    // Список ищется с пометками на всех языках: у курса бывает свой язык
     // конспекта, а страницу окно учёбы заводит с русскими пометками.
-    for (const с of [COURSE_WORDS[notes], COURSE_WORDS[notes === 'ru' ? 'en' : 'ru']]) {
+    for (const с of [COURSE_WORDS[notes], ...ВСЕ_СЛОВА]) {
       const от = existing.indexOf(с.listStart);
       const до = existing.indexOf(с.listEnd);
       if (от >= 0 && до > от) return `${existing.slice(0, от)}${блок(с)}${existing.slice(до + с.listEnd.length)}`;
@@ -452,7 +457,7 @@ export function readCourseInfo(root: string, course: string): CourseInfo {
     slots: parseSchedule(взять('расписание', 'schedule') ?? ''),
     exam: экзамен && /^\d{4}-\d{2}-\d{2}$/u.test(экзамен) ? экзамен : undefined,
     language: язык && ЯЗЫК_ЛЕКЦИИ.test(язык) ? язык : undefined,
-    notesLanguage: конспект === 'ru' || конспект === 'en' ? конспект : undefined,
+    notesLanguage: NOTES_LANGUAGES.find((я) => я === конспект),
   };
 }
 

@@ -15,17 +15,46 @@
 export type NotesStyle = 'razbor' | 'questions' | 'bilingual';
 export const NOTES_STYLES: readonly NotesStyle[] = ['razbor', 'questions', 'bilingual'];
 
-type Lang = 'ru' | 'en';
+/**
+ * Язык конспекта. Промпт модели — русский или английский: конспект на иврите
+ * пишется по английскому промпту с просьбой писать всё на иврите.
+ */
+export type NotesLanguage = 'ru' | 'en' | 'he';
+export const NOTES_LANGUAGES: readonly NotesLanguage[] = ['ru', 'en', 'he'];
+
+const НАЗВАНИЕ: Record<NotesLanguage, string> = { ru: 'Russian', en: 'English', he: 'Hebrew' };
+
+/** Название языка конспекта для английского промпта. */
+export function notesLanguageName(notes: NotesLanguage): string {
+  return НАЗВАНИЕ[notes];
+}
 
 /**
  * Заголовок выноски итога. По нему же узнаётся, что итог уже написан:
  * `finishFromTranscript` не должен дописывать его второй раз.
  */
-export const SUMMARY_TITLE: Record<Lang, string> = { ru: 'Кратко', en: 'Summary' };
+export const SUMMARY_TITLE: Record<NotesLanguage, string> = { ru: 'Кратко', en: 'Summary', he: 'בקצרה' };
+
+/** Заголовки, по которым заметку читает код: понятия — «Учёба», организационное — не материал. */
+export const CONCEPTS_TITLE: Record<NotesLanguage, string> = { ru: 'Понятия', en: 'Concepts', he: 'מושגים' };
+const EXAM_TITLE: Record<NotesLanguage, string> = { ru: 'Вопросы к экзамену', en: 'Exam questions', he: 'שאלות למבחן' };
+export const LOGISTICS_TITLE: Record<NotesLanguage, string> = { ru: 'Организационное', en: 'Course logistics', he: 'מנהלות' };
 
 /** Есть ли в заметке итог — выноской или прежним заголовком «## Кратко». */
 export function hasSummary(text: string): boolean {
-  return /^(?:## |> \[!abstract\][+-]?[ \t]*)(?:Кратко|Summary)[ \t]*$/mu.test(text);
+  return /^(?:## |> \[!abstract\][+-]?[ \t]*)(?:Кратко|Summary|בקצרה)[ \t]*$/mu.test(text);
+}
+
+/**
+ * Для конспекта не по-русски и не по-английски: английский промпт, а текст —
+ * весь на языке конспекта, кроме того, что код потом узнаёт в заметке.
+ */
+export function writeAllIn(notes: NotesLanguage): string[] {
+  if (notes === 'ru' || notes === 'en') return [];
+  const имя = notesLanguageName(notes);
+  return [
+    `Everything you write is in ${имя}: translate into ${имя} the headings, callout titles and examples given here in English. Keep exactly as given: the callout types ([!abstract], [!question] and so on), the "Course:" and "Topic:" labels, the word SKIP, and the headings already given in ${имя}.`,
+  ];
 }
 
 /**
@@ -43,7 +72,7 @@ export function fromSummary(text: string): string {
  * языке, что и конспект.
  */
 export interface NoteLanguages {
-  notes: Lang;
+  notes: NotesLanguage;
   foreign: string | null;
 }
 
@@ -56,8 +85,8 @@ export interface NoteLanguages {
  * Mermaid формул не рисуют. Пример — нарочно не из статистики: живой прогон
  * проверяет правило, а не пример.
  */
-export function formulaRules(notes: Lang): string[] {
-  if (notes === 'en') {
+export function formulaRules(notes: NotesLanguage): string[] {
+  if (notes !== 'ru') {
     return [
       'Formulas go in LaTeX, which Obsidian renders: a formula, a substitution or a single symbol inside $…$, including in a list of symbols and in running text ("$v_0 = 5$", not "v0 = 5"); a formula on its own line inside $$…$$; fractions with \\dfrac{…}{…}; letters and subscripts are the course\'s — for example $v = v_0 + \\dfrac{F}{m}\\,t$.',
       'Words and terms in any language stay outside $…$, and so do the ⚠ marks — right after the formula: $x = 5$ (⚠ 12:05: …).',
@@ -75,7 +104,7 @@ export function formulaRules(notes: Lang): string[] {
 
 /** Общие правила разметки — для любой заметки Джарвиса в Obsidian. */
 export function obsidianRules({ notes, foreign }: NoteLanguages): string[] {
-  if (notes === 'en') {
+  if (notes !== 'ru') {
     return [
       'Obsidian markdown only: headings, lists, tables, callouts, $…$ formulas, Mermaid. No HTML, no plugins.',
       'A callout starts with "> [!type] Title"; every following line of it also starts with "> ". Leave an empty line between callouts. "> [!type]- Title" is folded: use it to hide answers.',
@@ -121,9 +150,10 @@ export function obsidianRules({ notes, foreign }: NoteLanguages): string[] {
 
 /** Как писать раздел конспекта (кусок лекции за несколько минут). */
 export function sectionStyleRules(style: NotesStyle, { notes, foreign }: NoteLanguages): string[] {
-  const en = notes === 'en';
+  const en = notes !== 'ru';
+  const имя = notesLanguageName(notes);
   const logistics = en
-    ? '- course logistics that matter to the student (exam format, deadlines, required reading, office hours) go into a separate section "### Course logistics": a "> [!warning]" callout, and what the student has to do as "- [ ] …" items.'
+    ? `- course logistics that matter to the student (exam format, deadlines, required reading, office hours) go into a separate section "### ${LOGISTICS_TITLE[notes]}": a "> [!warning]" callout, and what the student has to do as "- [ ] …" items.`
     : '- организационное, важное студенту (формат экзамена, сроки, обязательная литература, часы приёма), — отдельным разделом «### Организационное»: выноска «> [!warning]», а что студенту сделать — пунктами «- [ ] …».';
   if (style === 'questions') {
     return en
@@ -145,8 +175,8 @@ export function sectionStyleRules(style: NotesStyle, { notes, foreign }: NoteLan
       return en
         ? [
             `- the lecturer's key sentence of the chunk — "> [!quote] mm:ss" (the minute from the transcript marks): the sentence in ${foreign} as the lecturer said it, recognition errors fixed, then its translation as a separate paragraph;`,
-            `- 3–6 bullet points in English; terms as "term (the lecturer's term in ${foreign})";`,
-            `- the chunk's new terms (2–5) — a table "| ${foreign} | English |";`,
+            `- 3–6 bullet points in ${имя}; terms as "term (the lecturer's term in ${foreign})";`,
+            `- the chunk's new terms (2–5) — a table "| ${foreign} | ${имя} |";`,
             `- "> [!info]- How the exam will ask it" — an exam-style question in ${foreign}, its translation as a separate paragraph, and a short answer;`,
             logistics,
           ]
@@ -178,7 +208,7 @@ export function sectionStyleRules(style: NotesStyle, { notes, foreign }: NoteLan
   return en
     ? [
         '- then 3–8 bullet points "- …" with the essentials: definitions, formulas, examples, what the lecturer stressed;',
-        foreign ? `- terms in English with the lecturer's own word in ${foreign} in parentheses;` : '- terms as the lecturer said them;',
+        foreign ? `- terms in ${имя} with the lecturer's own word in ${foreign} in parentheses;` : '- terms as the lecturer said them;',
         `- if the lecturer said a key sentence (a definition, a rule) — one "> [!quote] Lecturer, mm:ss" callout (the minute from the transcript marks) with the lecturer's words${foreign ? ` in ${foreign} and the translation as a separate paragraph` : ''};`,
         '- a calculation or a problem — a table of steps or "> [!example]- Step by step";',
         '- at most one "> [!tip]" — how not to get it wrong;',
@@ -198,10 +228,11 @@ export function sectionStyleRules(style: NotesStyle, { notes, foreign }: NoteLan
 
 /** Как писать итог лекции — он стоит над разделами. */
 export function finalStyleRules(style: NotesStyle, { notes, foreign }: NoteLanguages): string[] {
-  const en = notes === 'en';
+  const en = notes !== 'ru';
+  const имя = notesLanguageName(notes);
   const s = SUMMARY_TITLE[notes];
-  const concepts = en ? '## Concepts' : '## Понятия';
-  const exam = en ? '## Exam questions' : '## Вопросы к экзамену';
+  const concepts = `## ${CONCEPTS_TITLE[notes]}`;
+  const exam = `## ${EXAM_TITLE[notes]}`;
   if (style === 'questions') {
     return en
       ? [
@@ -227,7 +258,7 @@ export function finalStyleRules(style: NotesStyle, { notes, foreign }: NoteLangu
       : `## Как это сказал лектор — 2–4 выноски «> [!quote] мм:сс» с ключевыми фразами${foreign ? ` на ${foreign}, у каждой перевод отдельным абзацем` : ''}.`;
     const table = foreign
       ? en
-        ? `${concepts} — a table "| ${foreign} | English | In short |", 5–15 rows.`
+        ? `${concepts} — a table "| ${foreign} | ${имя} | In short |", 5–15 rows.`
         : `${concepts} — таблица «| На ${foreign} | По-русски | Коротко |», 5–15 строк.`
       : en
         ? `${concepts} — a table "| Term | In short |", 5–15 rows.`

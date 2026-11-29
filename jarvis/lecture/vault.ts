@@ -16,6 +16,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import type { NotesLanguage } from '../notes/style';
+import { COURSE_WORDS } from './courses';
+
 /** Где Obsidian хранит список хранилищ. */
 export function obsidianConfigPath(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   if (platform === 'win32') return path.join(env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'obsidian', 'obsidian.json');
@@ -56,7 +59,7 @@ export interface LectureFolder {
 /** Папка лекций: в открытом хранилище Obsidian, иначе — в папке результатов. */
 export function lectureFolder(
   outputDir: string,
-  notes: 'ru' | 'en' = 'ru',
+  notes: NotesLanguage = 'ru',
   readConfig: () => string | null = () => {
     try {
       return readFileSync(obsidianConfigPath(), 'utf8');
@@ -68,18 +71,20 @@ export function lectureFolder(
 ): LectureFolder {
   const текст = readConfig();
   const vault = текст ? openObsidianVault(текст, exists) : null;
-  return { folder: path.join(vault ?? outputDir, notes === 'en' ? 'Lectures' : 'Лекции'), vault };
+  return { folder: path.join(vault ?? outputDir, COURSE_WORDS[notes].folder), vault };
 }
 
 /**
  * Имя файла конспекта: дата и предмет, без знаков, которые Windows не пускает
  * в имена файлов.
  */
-export function lectureFileBase(subject: string, when: Date, notes: 'ru' | 'en' = 'ru'): string {
+const ЛЕКЦИЯ: Record<NotesLanguage, string> = { ru: 'Лекция', en: 'Lecture', he: 'הרצאה' };
+
+export function lectureFileBase(subject: string, when: Date, notes: NotesLanguage = 'ru'): string {
   const дата = `${when.getFullYear()}-${String(when.getMonth() + 1).padStart(2, '0')}-${String(when.getDate()).padStart(2, '0')}`;
   const время = `${String(when.getHours()).padStart(2, '0')}${String(when.getMinutes()).padStart(2, '0')}`;
   const предмет = subject.replace(/[<>:"/\\|?*\u0000-\u001f]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 60);
-  return предмет ? `${дата} ${предмет}` : `${дата} ${время} ${notes === 'en' ? 'Lecture' : 'Лекция'}`;
+  return предмет ? `${дата} ${предмет}` : `${дата} ${время} ${ЛЕКЦИЯ[notes]}`;
 }
 
 /** Хранилище Obsidian, в котором лежит папка: ближайшая сверху с `.obsidian`; нет такой — null. */

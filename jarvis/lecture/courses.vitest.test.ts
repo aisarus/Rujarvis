@@ -217,7 +217,7 @@ describe('курсы', () => {
     await mkdir(path.join(root, 'English Literature'));
     await writeFile(path.join(root, 'English Literature', 'English Literature.md'), "---\nкурс: 'English Literature'\nязык: EN\nконспект: en\n---\n", 'utf8');
     await mkdir(path.join(root, 'Социология'));
-    await writeFile(path.join(root, 'Социология', 'Социология.md'), '---\nlanguage: english\nnotes: he\n---\n', 'utf8');
+    await writeFile(path.join(root, 'Социология', 'Социология.md'), '---\nlanguage: english\nnotes: iw\n---\n', 'utf8');
     await mkdir(path.join(root, 'Философия'));
     await writeFile(path.join(root, 'Философия', 'Философия.md'), '---\nlanguage: fr\n---\n', 'utf8');
     const настройки = settingsLanguages({ lectureLanguage: 'he', language: 'ru' });

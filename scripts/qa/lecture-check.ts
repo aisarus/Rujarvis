@@ -30,7 +30,7 @@ import { splitAtPauses } from '../../jarvis/lecture/audioCut';
 import { coursesForModel, parseFrontmatter } from '../../jarvis/lecture/courses';
 import { finalizeLecture } from '../../jarvis/lecture/finalize';
 import { BAD_CONFIDENCE } from '../../jarvis/lecture/hearing';
-import { LectureSession } from '../../jarvis/lecture/session';
+import { FAILED_SECTION, LectureSession } from '../../jarvis/lecture/session';
 import { brainFromArgs, brainOrder, createFinalSummarizer, createSummarizer, setBrain } from '../../jarvis/lecture/summarize';
 import { jarvisPaths } from '../../jarvis/setup/paths';
 import { SettingsStore } from '../../jarvis/setup/settings';
@@ -204,7 +204,7 @@ async function main(): Promise<void> {
     const провалы = [
       итог.words === 0 ? 'расшифровка пустая' : '',
       итог.sections === 0 ? 'ни одного раздела' : '',
-      заметка.includes('Раздел не собрался') || заметка.includes('This section failed') ? 'раздел не собрался' : '',
+      FAILED_SECTION.test(заметка) ? 'раздел не собрался' : '',
       !естьИтог ? 'нет итога' : '',
       !итог.topic ? 'модель не назвала тему' : '',
       !итог.course ? 'модель не назвала курс' : '',

@@ -27,10 +27,11 @@ describe('язык конспектов', () => {
   it('выбранный держится, что бы ни стало с интерфейсом', () => {
     expect(settingsNotesLanguage(normaliseSettings({ language: 'en', notesLanguage: 'ru' }))).toBe('ru');
     expect(settingsNotesLanguage(normaliseSettings({ language: 'ru', notesLanguage: 'en' }))).toBe('en');
+    expect(settingsNotesLanguage(normaliseSettings({ language: 'en', notesLanguage: 'he' }))).toBe('he');
   });
 
-  it('конспект пишется только по-русски или по-английски', () => {
-    for (const мусор of ['he', 'EN', 'русский', 1, null]) {
+  it('конспект пишется по-русски, по-английски или на иврите', () => {
+    for (const мусор of ['HE', 'iw', 'EN', 'русский', 1, null]) {
       expect(normaliseSettings({ language: 'en', notesLanguage: мусор }).notesLanguage).toBe('');
     }
   });

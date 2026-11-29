@@ -42,6 +42,7 @@
     "jarvis:lecture-room": "node build.mjs && tsx scripts/qa/lecture-room-check.ts",
     "jarvis:lecture-file-check": "node build.mjs && electron dist/qa/lecture-file-check.cjs",
     "jarvis:lecture-finish": "tsx scripts/jarvis-lecture-finish.ts",
+    "jarvis:notes-language-check": "tsx scripts/qa/notes-language-check.ts",
     "jarvis:lecture-model": "tsx scripts/jarvis-lecture-model.ts",
     "jarvis:study-prepare": "tsx scripts/jarvis-study-prepare.ts",
     "jarvis:study-window-check": "node build.mjs && electron dist/qa/study-window-check.cjs",

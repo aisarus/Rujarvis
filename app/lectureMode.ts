@@ -58,7 +58,7 @@ import { LectureRecorder } from '../jarvis/lecture/recorder';
 import { lectureIncomplete, LectureSession, NOTES_WORDS, type LectureDeps, type NotesLanguage } from '../jarvis/lecture/session';
 import { createFinalSummarizer, createSummarizer, signedOutBrains, signInAdvice, watchSignIn } from '../jarvis/lecture/summarize';
 import { lectureFolder, obsidianOpenUrl } from '../jarvis/lecture/vault';
-import type { NotesStyle } from '../jarvis/notes/style';
+import { NOTES_LANGUAGES, type NotesStyle } from '../jarvis/notes/style';
 import { tr } from '../jarvis/locale/language';
 import { findGpuWhisper, findLectureModel, gpuWhisperDir, otherLectureModels, startGpuWhisper, type GpuWhisperServer } from '../jarvis/voice/gpuWhisper';
 import { resampleTo16k } from '../jarvis/voice/wav';
@@ -990,7 +990,7 @@ export async function lectureFromFile(file: string, options: LectureFileOptions)
     }
     if (своя && цела) {
       // Расшифровка — на языке прежнего конспекта, а он мог быть и другим.
-      const расшифровки = (['ru', 'en'] as const).map((я) => `${база} — ${NOTES_WORDS[я].transcriptFile}.md`);
+      const расшифровки = NOTES_LANGUAGES.map((я) => `${база} — ${NOTES_WORDS[я].transcriptFile}.md`);
       for (const старый of [своя, ...расшифровки, file]) {
         if (existsSync(старый)) await options.trash(старый);
       }

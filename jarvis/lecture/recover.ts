@@ -15,7 +15,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, statSync, w
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { hasSummary, type NotesStyle } from '../notes/style';
+import { hasSummary, NOTES_LANGUAGES, type NotesStyle } from '../notes/style';
 import { writeFileAtomic } from './atomicWrite';
 import { COURSE_WORDS, coursesForModel, lectureLanguagesFor, listCourses, listLectures, parseFrontmatter, type LectureLanguages } from './courses';
 import { finalizeLecture, type FinalizeResult } from './finalize';
@@ -23,9 +23,9 @@ import { finishFromTranscript, parseTranscript, type TranscriptChunk } from './f
 import { gapLine, gapsSeconds, mergeGaps, parseGaps, transcribeRange, wavInfo, type Gap } from './retranscribe';
 import { FAILED_SECTION, метка, NOTES_WORDS, notesLanguageOf, type NotesLanguage } from './session';
 
-/** Расшифровка рядом с заметкой — на любом из двух языков подписей. */
+/** Расшифровка рядом с заметкой — на любом языке подписей. */
 function расшифровкаК(база: string): string | null {
-  for (const notes of ['ru', 'en'] as const) {
+  for (const notes of NOTES_LANGUAGES) {
     const file = `${база} — ${NOTES_WORDS[notes].transcriptFile}.md`;
     if (existsSync(file)) return file;
   }
@@ -40,7 +40,7 @@ function расшифровкаК(база: string): string | null {
 export function findAbandonedLectures(root: string, except: ReadonlySet<string> = new Set()): string[] {
   if (!existsSync(root)) return [];
   const папки = [root, ...listCourses(root).map((курс) => path.join(root, курс))];
-  for (const notes of ['ru', 'en'] as const) {
+  for (const notes of NOTES_LANGUAGES) {
     const безКурса = path.join(root, COURSE_WORDS[notes].unsorted);
     if (existsSync(безКурса)) папки.push(безКурса);
   }
@@ -48,7 +48,7 @@ export function findAbandonedLectures(root: string, except: ReadonlySet<string> 
   const найдено: string[] = [];
   for (const папка of папки) {
     for (const имя of readdirSync(папка)) {
-      if (!имя.endsWith('.md') || / — (расшифровка|transcript)\.md$/u.test(имя) || имя === `${path.basename(папка)}.md`) continue;
+      if (!имя.endsWith('.md') || / — (расшифровка|transcript|תמלול)\.md$/u.test(имя) || имя === `${path.basename(папка)}.md`) continue;
       const заметка = path.join(папка, имя);
       const база = заметка.slice(0, -3);
       if (чужие.has(path.resolve(заметка)) || !existsSync(`${база}.wav`) || !расшифровкаК(база)) continue;

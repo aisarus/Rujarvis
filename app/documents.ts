@@ -18,13 +18,14 @@ import { COURSE_WORDS } from '../jarvis/lecture/courses';
 import { brainOrder, currentBrain } from '../jarvis/lecture/summarize';
 import { lectureFolder, obsidianOpenUrl } from '../jarvis/lecture/vault';
 import { tr } from '../jarvis/locale/language';
+import type { NotesLanguage } from '../jarvis/notes/style';
 import { notify } from './notify';
 import { prepareStudyFor } from './study';
 
 export interface DocumentsOptions {
   /** Папка результатов: «Лекции» лежат в Obsidian, а без него — в ней. */
   outputDir(): string;
-  notes(): 'ru' | 'en';
+  notes(): NotesLanguage;
   /** Сообщить человеку итог: строкой на плашке или голосом. */
   say(text: string): void;
 }

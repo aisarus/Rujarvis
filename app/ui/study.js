@@ -547,7 +547,7 @@ async function renderCourses(message) {
 renderCourses.refreshable = false;
 
 const LECTURE_LANGS = ['he', 'ru', 'en', 'ar', 'fr', 'de', 'es'];
-const NOTES_LANGS = ['ru', 'en'];
+const NOTES_LANGS = ['ru', 'en', 'he'];
 
 function langName(code) {
   return (STRINGS.langs && STRINGS.langs[code]) || code;

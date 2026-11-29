@@ -25,14 +25,25 @@ import { closeSync, openSync, statSync, writeFileSync, writeSync } from 'node:fs
 import { appendFile, mkdir, open, readFile, stat, truncate, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { finalStyleRules, fromSummary, obsidianRules, sectionStyleRules, tidyNoteMarkdown, type NoteLanguages, type NotesStyle } from '../notes/style';
+import {
+  finalStyleRules,
+  fromSummary,
+  NOTES_LANGUAGES,
+  notesLanguageName,
+  obsidianRules,
+  sectionStyleRules,
+  tidyNoteMarkdown,
+  writeAllIn,
+  type NoteLanguages,
+  type NotesLanguage,
+  type NotesStyle,
+} from '../notes/style';
 import { writeFileAtomic } from './atomicWrite';
 import { splitCourseAndTopic } from './courses';
 import { gapLine, gapsSeconds, mergeGaps, transcribeRange, type Gap } from './retranscribe';
 import { lectureFileBase } from './vault';
 
-/** На каком языке пишется конспект — язык интерфейса. */
-export type NotesLanguage = 'ru' | 'en';
+export type { NotesLanguage } from '../notes/style';
 
 export interface LectureDeps {
   transcribe(samples: Float32Array, sampleRate: number): Promise<string>;
@@ -86,8 +97,8 @@ export function lectureIncomplete(итог: Pick<LectureResult, 'words' | 'summa
   return итог.failedSections > 0 || итог.untranscribedSec > 0 || (итог.words > 0 && !итог.summary);
 }
 
-/** Заглушка раздела, который модель не написала, — на любом из двух языков. */
-export const FAILED_SECTION = /^> (?:Раздел не собрался|This section failed) \(.*$/mu;
+/** Заглушка раздела, который модель не написала, — на любом языке конспекта. */
+export const FAILED_SECTION = /^> (?:Раздел не собрался|This section failed|החלק הזה לא נכתב) \(.*$/mu;
 
 /** Слова самой заметки: заголовки и подписи — на языке конспекта. */
 export const NOTES_WORDS = {
@@ -113,6 +124,17 @@ export const NOTES_WORDS = {
     skip: 'SKIP',
     failed: (why: string) => `> This section failed (${why}). The text is in the transcript.`,
   },
+  he: {
+    notes: '## סיכום',
+    lecture: 'הרצאה',
+    transcript: 'תמלול',
+    transcriptFile: 'תמלול',
+    audio: 'הקלטה',
+    notesLink: 'סיכום',
+    section: 'חלק',
+    skip: 'SKIP',
+    failed: (why: string) => `> החלק הזה לא נכתב (${why}). הטקסט נמצא בתמלול.`,
+  },
 } as const;
 
 /**
@@ -121,7 +143,7 @@ export const NOTES_WORDS = {
  * прежнем языке: читать заметку надо на её языке, а не на нынешнем курса.
  */
 export function notesLanguageOf(text: string): NotesLanguage | null {
-  for (const язык of ['ru', 'en'] as const) {
+  for (const язык of NOTES_LANGUAGES) {
     if (new RegExp(`^${NOTES_WORDS[язык].notes}[ \\t]*$`, 'mu').test(text)) return язык;
   }
   return null;
@@ -143,7 +165,7 @@ const ЯЗЫКИ: Record<string, { ru: string; en: string }> = {
 };
 
 function названиеЯзыка(код: string, notes: NotesLanguage): string {
-  return ЯЗЫКИ[код]?.[notes] ?? (notes === 'ru' ? `языке «${код}»` : `language "${код}"`);
+  return ЯЗЫКИ[код]?.[notes === 'ru' ? 'ru' : 'en'] ?? (notes === 'ru' ? `языке «${код}»` : `language "${код}"`);
 }
 
 export interface PromptLanguages {
@@ -197,7 +219,7 @@ export function timedTranscript(куски: ReadonlyArray<{ текст: string; 
  * пример, а не правило.
  */
 function правилоПроверки(notes: NotesLanguage, где: 'кусок' | 'лекция'): string[] {
-  if (notes === 'en') {
+  if (notes !== 'ru') {
     const область = где === 'кусок' ? 'in this chunk and in the sections already written' : 'anywhere in the transcript';
     return [
       'Numbers need special care. The student studies for exams from these notes, so a wrong number teaches the wrong thing — and recognition gets numbers wrong in particular: it splits one into two ("1000, 450" for 1450), drops a digit ("270" for 2070), swaps in a near one ("1300" for 1350).',
@@ -264,6 +286,8 @@ function языкиЗаметки(языки: PromptLanguages): NoteLanguages {
   };
 }
 
+const ПРИМЕР_ЗАГОЛОВКА: Record<NotesLanguage, string> = { ru: 'Кривая спроса', en: 'The demand curve', he: 'עקומת הביקוש' };
+
 /** Сколько символов из написанных разделов получает следующий: около 2 тыс. токенов. */
 export const PRIOR_DIGEST_CHARS = 6000;
 
@@ -316,21 +340,23 @@ export function sectionPrompt(
   const язык = названиеЯзыка(языки.lecture, языки.notes);
   const вид = языки.style ?? 'razbor';
   const правила = [...sectionStyleRules(вид, языкиЗаметки(языки)), ...obsidianRules(языкиЗаметки(языки)).map((п) => `- ${п}`)];
-  if (языки.notes === 'en') {
+  if (языки.notes !== 'ru') {
+    const имя = notesLanguageName(языки.notes);
     return [
-      `You are taking notes on a lecture${чужой ? ` in ${язык}` : ''} for a student who reads English.`,
+      `You are taking notes on a lecture${чужой ? ` in ${язык}` : ''} for a student who reads ${имя}.`,
       ОТВЕТ_ТЕКСТОМ.en,
+      ...writeAllIn(языки.notes),
       `Subject: ${subject || 'not given'}.`,
       'Below is a new chunk of the verbatim transcript; each line starts with its time [mm:ss]. Recognition is automatic and has errors: restore the meaning, not the letters — except numbers, formulas and notation, see below. The "[mm:ss]" labels are only for citing the lecturer and for marks, do not copy them otherwise.',
       '',
-      'Write ONE section of notes in English:',
-      '- the first line is a heading: "### " and the topic of this chunk in your own words, with no formulas (for example, "### The demand curve");',
+      `Write ONE section of notes in ${имя}:`,
+      `- the first line is a heading: "### " and the topic of this chunk in your own words, with no formulas (for example, "### ${ПРИМЕР_ЗАГОЛОВКА[языки.notes]}");`,
       ...правила,
       '- no introductions, no retelling of earlier sections, nothing made up;',
       '- the chunk is cut by time and may start and end mid-sentence: leave out what is cut off at the edges, do not mark it.',
       `If the chunk has neither lecture content nor course logistics (noise, chatter, sound checks), reply with one word: ${NOTES_WORDS.en.skip}`,
       '',
-      ...правилоПроверки('en', 'кусок'),
+      ...правилоПроверки(языки.notes, 'кусок'),
       '',
       прежние.length > 0
         ? `Sections already written — do not repeat them, but check numbers, formulas and notation against them:\n\n${priorDigest(прежние)}`
@@ -376,24 +402,26 @@ export function finalPrompt(
   const вид = языки.style ?? 'razbor';
   const части = finalStyleRules(вид, языкиЗаметки(языки));
   const разметка = obsidianRules(языкиЗаметки(языки)).map((п) => `- ${п}`);
-  if (языки.notes === 'en') {
+  if (языки.notes !== 'ru') {
+    const имя = notesLanguageName(языки.notes);
     return [
       `Below is the whole transcript of a lecture${чужой ? ` in ${язык}` : ''} (automatic recognition, with errors; each line starts with its time [mm:ss]).`,
       ОТВЕТ_ТЕКСТОМ.en,
+      ...writeAllIn(языки.notes),
       `Subject as the student named it: ${subject || 'not given'}.`,
       `The student's courses: ${курсы.length > 0 ? курсы.join('; ') : 'none yet'}.`,
       '',
       'Start with two lines:',
-      "Course: <which of the student's courses this lecture belongs to, exactly as listed; if none fits — a short name for a new course, in English>",
-      'Topic: <the topic of this lecture in 3–6 words, in English, with no formulas>',
+      `Course: <which of the student's courses this lecture belongs to, exactly as listed; if none fits — a short name for a new course, in ${имя}>`,
+      `Topic: <the topic of this lecture in 3–6 words, in ${имя}, with no formulas>`,
       '',
-      'Then write these parts in English, in this order, with no introduction and nothing made up:',
+      `Then write these parts in ${имя}, in this order, with no introduction and nothing made up:`,
       ...части,
       '',
       'Formatting:',
       ...разметка,
       '',
-      ...правилоПроверки('en', 'лекция'),
+      ...правилоПроверки(языки.notes, 'лекция'),
       '',
       'Transcript:',
       расшифровка,

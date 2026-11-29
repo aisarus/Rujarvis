@@ -410,9 +410,10 @@ function languageChoice() {
 /** Пока язык конспектов не выбран, он идёт за языком интерфейса. */
 function notesLanguageChoice() {
   const current = data.settings.notesLanguage || data.settings.language;
-  const node = el(`<div class="choice" id="notes-language">
+  const node = el(`<div class="choice three" id="notes-language">
     <button data-notes="ru"><b>Русский</b><span>Конспекты в папке «Лекции»</span></button>
     <button data-notes="en"><b>English</b><span>Notes in the “Lectures” folder</span></button>
+    <button data-notes="he"><b>עברית</b><span>סיכומים בתיקיית הרצאות</span></button>
   </div>`);
   for (const button of node.querySelectorAll('button')) {
     const selected = button.dataset.notes === current;

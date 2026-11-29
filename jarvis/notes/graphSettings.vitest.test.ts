@@ -5,14 +5,14 @@ import { GRAPH_FORCES, mergeGraphSettings, type GraphColorGroup } from './graphS
 const группы = (настройки: Record<string, unknown>): GraphColorGroup[] => настройки.colorGroups as GraphColorGroup[];
 
 describe('настройки графа Obsidian', () => {
-  it('у каждого курса свой цвет, расшифровки на обоих языках скрыты, силы подобраны', () => {
+  it('у каждого курса свой цвет, расшифровки на всех языках скрыты, силы подобраны', () => {
     const { settings, newGroups, courses, changed } = mergeGraphSettings(null, 'Лекции', ['Физика', 'Алгебра']);
     expect(changed).toBe(true);
     expect(newGroups).toBe(2);
     expect(courses).toBe(2);
     expect(группы(settings).map((г) => г.query)).toEqual(['path:"Лекции/Алгебра/"', 'path:"Лекции/Физика/"']);
     expect(new Set(группы(settings).map((г) => г.color.rgb)).size).toBe(2);
-    expect(settings.search).toBe('-file:"— расшифровка" -file:"— transcript"');
+    expect(settings.search).toBe('-file:"— расшифровка" -file:"— transcript" -file:"— תמלול"');
     expect(settings).toMatchObject({ hideUnresolved: true, showOrphans: false, ...GRAPH_FORCES });
   });
 
@@ -26,7 +26,7 @@ describe('настройки графа Obsidian', () => {
     const { settings } = mergeGraphSettings(было, 'Лекции', ['Физика']);
     expect(settings['неизвестный-ключ']).toBe(42);
     expect(settings.scale).toBe(0.35);
-    expect(settings.search).toBe('path:Лекции -tag:#черновик -file:"— расшифровка" -file:"— transcript"');
+    expect(settings.search).toBe('path:Лекции -tag:#черновик -file:"— расшифровка" -file:"— transcript" -file:"— תמלול"');
     expect(группы(settings)[0]).toEqual({ query: 'tag:#важное', color: { a: 1, rgb: 0xe6194b } });
     // Цвет человека занят: курс получает другой.
     expect(группы(settings)[1]?.color.rgb).not.toBe(0xe6194b);

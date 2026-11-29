@@ -16,6 +16,7 @@ import { deleteRecordings, expiredRecordings, listRecordings, RECORDING_KEEP_DAY
 import { lectureFolder } from '../jarvis/lecture/vault';
 import { createSummarizer } from '../jarvis/lecture/summarize';
 import { tr } from '../jarvis/locale/language';
+import type { NotesLanguage } from '../jarvis/notes/style';
 import type { JarvisPaths } from '../jarvis/setup/paths';
 import { jarvisOutputDir } from '../jarvis/setup/paths';
 import { settingsNotesLanguage, type AppSettings } from '../jarvis/setup/settings';
@@ -164,7 +165,7 @@ export interface MaterialStudy {
   course: string;
   /** Язык документа — на нём будут вопросы, как на экзамене. */
   sourceLanguage?: string;
-  notes: 'ru' | 'en';
+  notes: NotesLanguage;
 }
 
 /** Заготовить учёбу по лекции или разбору документа — в очередь, по одной. */

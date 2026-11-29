@@ -16,12 +16,15 @@ import path from 'node:path';
 import { parseFrontmatter } from '../lecture/courses';
 import { parseTranscript } from '../lecture/finishFromTranscript';
 import { NOTES_WORDS, notesLanguageOf, sectionTitle, type NotesLanguage } from '../lecture/session';
+import { CONCEPTS_TITLE, LOGISTICS_TITLE } from '../notes/style';
 import { parseModelJson } from './modelJson';
 import { checkGenerated, parseStamp } from './quality';
 import type { LectureBank, StudyTopic } from './types';
 
 /** Разделы, из которых вопросов не делают: формат экзамена и часы приёма — не материал. */
-const НЕ_МАТЕРИАЛ = /^(организационное|course logistics)$/iu;
+const НЕ_МАТЕРИАЛ = new RegExp(`^(${Object.values(LOGISTICS_TITLE).join('|')})$`, 'iu');
+
+const ПОНЯТИЯ = new RegExp(`^## (${Object.values(CONCEPTS_TITLE).join('|')})\\s*$([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'mu');
 
 export interface LectureSource {
   /**
@@ -105,7 +108,7 @@ export async function readLectureSource(notesFile: string, notes: NotesLanguage)
     sectionText.push(строки.join('\n').trim());
   }
 
-  const понятия = /^## (Понятия|Concepts)\s*$([\s\S]*?)(?=^## |(?![\s\S]))/mu.exec(текст);
+  const понятия = ПОНЯТИЯ.exec(текст);
   const concepts = conceptLines(понятия?.[2] ?? '');
 
   const расшифровка = await readFile(`${база} — ${с.transcriptFile}.md`, 'utf8').catch(() => '');
@@ -202,8 +205,8 @@ const ЯЗЫК: Record<string, { ru: string; en: string }> = {
   he: { ru: 'иврите', en: 'Hebrew' },
 };
 
-function язык(код: string, notes: NotesLanguage): string {
-  return ЯЗЫК[код]?.[notes] ?? код;
+function язык(код: string, промпт: 'ru' | 'en'): string {
+  return ЯЗЫК[код]?.[промпт] ?? код;
 }
 
 /**
