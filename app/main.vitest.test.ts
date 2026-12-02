@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -31,6 +31,9 @@ const стенд = vi.hoisted(() => ({
   вопросов: 0,
   законченоЛекций: 0,
   слушательЛекции: null as null | ((state: string) => void),
+  обработчики: {} as Record<string, (...args: unknown[]) => void>,
+  командыЛекции: [] as unknown[],
+  менюВсплыло: 0,
 }));
 
 /**
@@ -54,6 +57,12 @@ vi.mock('electron', () => {
       стенд.меню = меню;
     }
     on(): void {}
+    isDestroyed(): boolean {
+      return false;
+    }
+    popUpContextMenu(): void {
+      стенд.менюВсплыло += 1;
+    }
   }
   return {
     app: {
@@ -66,7 +75,9 @@ vi.mock('electron', () => {
       quit: () => {
         стенд.вышел += 1;
       },
-      on: () => {},
+      on: (имя: string, обработчик: (...args: unknown[]) => void) => {
+        стенд.обработчики[имя] = обработчик;
+      },
       whenReady: () =>
         new Promise<void>((resolve) => {
           стенд.готово = resolve;
@@ -92,6 +103,7 @@ vi.mock('./lectureMode', () => ({
     return Promise.resolve('Конспект готов');
   },
   lectureFinishing: () => null,
+  lectureNow: () => (стенд.лекция === 'on' ? { source: 'system', course: 'Микро', notesFile: 'Микро/2026-12-02.md' } : null),
   onLectureState: (слушатель: (state: string) => void) => {
     стенд.слушательЛекции = слушатель;
     return () => {
@@ -116,6 +128,10 @@ vi.mock('./voiceBridge', () => ({
         стенд.микрофонПереключен += 1;
       },
       muteState: () => ({ muted: false, secondsLeft: 0 }),
+      lectureCommand: async (команда: unknown) => {
+        стенд.командыЛекции.push(команда);
+        return 'начат';
+      },
     };
   },
 }));
@@ -136,14 +152,23 @@ function домДляПроверки(язык: 'ru' | 'en' = 'ru', onboarded = 
   return дом;
 }
 
-async function запустить(лок: boolean): Promise<void> {
+async function запустить(лок: boolean, ключи: string[] = []): Promise<void> {
   стенд.лок = лок;
   стенд.трееПоявилось = 0;
   стенд.голосЗапущен = 0;
   стенд.готово = null;
+  стенд.обработчики = {};
+  стенд.командыЛекции = [];
+  стенд.менюВсплыло = 0;
   vi.resetModules();
   process.env.JARVIS_HOME = домДляПроверки();
-  await import('./main');
+  const былArgv = process.argv;
+  process.argv = [...былArgv, ...ключи];
+  try {
+    await import('./main');
+  } finally {
+    process.argv = былArgv;
+  }
   взять('готово')?.();
   // Дать цепочке промисов `whenReady().then(...)` доработать.
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
@@ -172,6 +197,73 @@ describe('главный процесс', () => {
     await запустить(false);
     expect(стенд.трееПоявилось).toBe(0);
     expect(стенд.голосЗапущен).toBe(0);
+  });
+});
+
+/** Ключи `--lecture=…` — для Зум-бота владельца, который не кликает по экрану. */
+describe('конспект извне', () => {
+  const состояние = (): Record<string, unknown> =>
+    JSON.parse(readFileSync(path.join(process.env.JARVIS_HOME ?? '', 'data', 'lecture-state.json'), 'utf8')) as Record<string, unknown>;
+  const подождать = async (): Promise<void> => {
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 10));
+  };
+
+  beforeEach(() => {
+    стенд.лекция = 'off';
+  });
+
+  it('повторный запуск с ключами отдаёт команду мосту и не открывает меню значка', async () => {
+    await запустить(true);
+    взять('обработчики')['second-instance']?.({}, ['electron.exe', '--lecture=start', '--source=system', '--course=Микро', 'main.cjs']);
+    await подождать();
+    expect(стенд.командыЛекции).toEqual([{ action: 'start', source: 'system', course: 'Микро' }]);
+    expect(стенд.менюВсплыло).toBe(0);
+
+    взять('обработчики')['second-instance']?.({}, ['electron.exe', 'main.cjs', '--lecture=stop']);
+    await подождать();
+    expect(стенд.командыЛекции.at(-1)).toEqual({ action: 'stop' });
+  });
+
+  it('повторный запуск без ключей — как раньше: меню значка; непонятный ключ мосту не уходит', async () => {
+    await запустить(true);
+    взять('обработчики')['second-instance']?.({}, ['electron.exe', 'main.cjs']);
+    взять('обработчики')['second-instance']?.({}, ['electron.exe', 'main.cjs', '--lecture=pause']);
+    await подождать();
+    expect(стенд.менюВсплыло).toBe(1);
+    expect(стенд.командыЛекции).toEqual([]);
+  });
+
+  it('первый запуск с ключами: команда — после подъёма голоса', async () => {
+    await запустить(true, ['--lecture=start', '--source=system']);
+    expect(стенд.голосЗапущен).toBe(1);
+    expect(стенд.командыЛекции).toEqual([{ action: 'start', source: 'system' }]);
+  });
+
+  it('файл состояния: off на старте, on с источником во время лекции, off на выходе', async () => {
+    await запустить(true);
+    expect(состояние()).toMatchObject({ state: 'off', source: null, pid: process.pid });
+    стенд.лекция = 'on';
+    взять('слушательЛекции')?.('on');
+    expect(состояние()).toMatchObject({ state: 'on', source: 'system', course: 'Микро', notesFile: 'Микро/2026-12-02.md' });
+    взять('обработчики')['will-quit']?.();
+    expect(состояние()).toMatchObject({ state: 'off', source: null });
+  });
+
+  it('второй экземпляр, выходя, не затирает файл состояния первого', async () => {
+    await запустить(true);
+    стенд.лекция = 'on';
+    взять('слушательЛекции')?.('on');
+    const дом = process.env.JARVIS_HOME ?? '';
+    const файл = path.join(дом, 'data', 'lecture-state.json');
+    const было = readFileSync(файл, 'utf8');
+    // Второй экземпляр — тот же дом, лока нет.
+    стенд.лок = false;
+    стенд.обработчики = {};
+    vi.resetModules();
+    await import('./main');
+    взять('обработчики')['will-quit']?.();
+    expect(readFileSync(файл, 'utf8')).toBe(было);
   });
 });
 

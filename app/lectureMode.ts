@@ -75,6 +75,7 @@ interface Лекция {
   notes: NotesLanguage;
   /** Выбранный человеком или угаданный по расписанию; null — решит модель. */
   курс: string | null;
+  источник: LectureSource;
   слух: HearingMonitor;
   /** Строка под кнопками: что со слухом. */
   строка?: string;
@@ -98,6 +99,11 @@ let последняя: { notesFile: string; root: string; notes: NotesLanguage 
 
 export function lectureActive(): boolean {
   return идёт !== null;
+}
+
+/** Идущая лекция — для файла состояния; не идёт — null. */
+export function lectureNow(): { source: LectureSource; course: string | null; notesFile: string } | null {
+  return идёт ? { source: идёт.источник, course: идёт.курс, notesFile: идёт.session.notesFile } : null;
 }
 
 /** Итог законченной лекции ещё пишется — его и ждать перед выходом; нет — null. */
@@ -195,6 +201,8 @@ export interface LectureStartOptions {
    * совет «скажите „закончи конспект“» был бы советом говорить в пустоту.
    */
   voice?: boolean;
+  /** Открыть заметку в Obsidian на старте. Команда извне не открывает: окно не выскакивает само. */
+  openNotes?: boolean;
 }
 
 function занято(): string | null {
@@ -490,6 +498,7 @@ async function начатьЛекцию(subject: string | undefined, options: Le
     root,
     notes: языки.notes,
     курс,
+    источник: options.source ?? 'mic',
     слух: монитор,
     ...(нечем
       ? {
@@ -507,7 +516,7 @@ async function начатьЛекцию(subject: string | undefined, options: Le
       `курс: ${курс ?? 'решит модель'}; звук: ${zoom ? 'компьютер (Zoom)' : 'микрофон'}; язык лекции: ${языки.lecture}, конспекта: ${языки.notes}${курс && (языки.lecture !== options.lectureLanguage || языки.notes !== options.notesLanguage) ? ' (свои у курса)' : ''}; ` +
       `модель: ${слух.модель ? path.basename(слух.модель) : 'для лекций нет — общий сервер'}`,
   );
-  if (vault) await shell.openExternal(obsidianOpenUrl(session.notesFile)).catch(() => undefined);
+  if (vault && options.openNotes !== false) await shell.openExternal(obsidianOpenUrl(session.notesFile)).catch(() => undefined);
 
   const гдеКурс = курс
     ? tr(`Курс — «${курс}».`, `Course: "${курс}".`)

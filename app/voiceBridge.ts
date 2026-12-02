@@ -88,6 +88,7 @@ import {
 import { installVoice, isVoiceInstalled, Speaker } from '../jarvis/voice/tts';
 import { AUDIO_BRIDGE_CHANNELS, buildAudioBridgeHtml, LECTURE_PROCESSING } from './audioBridgePage';
 import { cloudSpeechKey, createElevenLabsTranscriber } from './cloudTranscriber';
+import { runLectureCommand, type LectureCommand } from './lectureCommand';
 import {
   abandonLecture,
   feedLecture,
@@ -204,6 +205,8 @@ export interface JarvisVoiceBridge {
   toggleMute(): boolean;
   /** Выключен ли микрофон сейчас и сколько секунд до возврата. */
   muteState(): { muted: boolean; secondsLeft: number };
+  /** Конспект по ключам запуска (`lectureCommand.ts`); ответ — для журнала. */
+  lectureCommand(команда: LectureCommand): Promise<string>;
   dispose(): void;
 }
 
@@ -640,9 +643,10 @@ async function переключитьЛекцию(
   subject: string | undefined,
   сообщить: (текст: string) => Promise<void> | void,
   source: LectureSource = 'mic',
+  извне = false,
 ): Promise<void> {
   if (on) {
-    const ответ = await startLecture(subject, { ...настройкиЛекции(), source });
+    const ответ = await startLecture(subject, { ...настройкиЛекции(), source, openNotes: !извне });
     if (lectureActive()) звукЛекции(true, source);
     await сообщить(ответ);
     return;
@@ -671,6 +675,15 @@ async function переключитьЛекцию(
     })
     .catch(() => undefined);
   await сообщить(tr('Дописываю итог. Когда будет готов — сообщу.', 'Writing the summary. I will let you know when it is ready.'));
+}
+
+/** Конспект по ключам запуска — тем же путём, что кнопка; Obsidian сам не открывается. */
+function командаЛекции(команда: LectureCommand, сообщить: (текст: string) => Promise<void> | void): Promise<string> {
+  return runLectureCommand(команда, {
+    state: lectureState,
+    toggle: (on, course, source) => переключитьЛекцию(on, course, сообщить, source, true),
+    onState: (слушатель) => onLectureState((state) => слушатель(state)),
+  });
 }
 
 /** Выполняет прямую команду. Молча: речь после каждого нажатия невыносима. */
@@ -1227,6 +1240,7 @@ export async function startJarvisVoiceBridge(options: {
 export interface NotesBridge {
   /** Окно журнала — тот же журнал, что у полного Джарвиса. */
   showEvents(): void;
+  lectureCommand(команда: LectureCommand): Promise<string>;
   dispose(): void;
 }
 
@@ -1368,6 +1382,7 @@ export async function startNotesBridge(options: { settings: SettingsStore }): Pr
   console.log('[jarvis] конспектор готов: кнопки на плашке, «Учёба», «Входящие»');
   конспектор = {
     showEvents: () => logWindow?.open(),
+    lectureCommand: (команда) => командаЛекции(команда, (текст) => overlay.note(статус(), текст)),
     dispose: () => {
       ipcMain.removeAllListeners(AUDIO_BRIDGE_CHANNELS.lectureAudio);
       ipcMain.removeAllListeners(AUDIO_BRIDGE_CHANNELS.lectureSource);
@@ -2759,6 +2774,7 @@ async function handleUtterance(payload: RecordedAudio): Promise<void> {
     session,
     toggleMute: () => немой.toggle(),
     muteState: () => немой.state(),
+    lectureCommand: (команда) => командаЛекции(команда, (текст) => overlay.note(session.status, текст)),
     showEvents: () => {
       logWindow?.open();
     },

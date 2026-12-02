@@ -22,7 +22,8 @@ import { jarvisPaths } from '../jarvis/setup/paths';
 import { SettingsStore } from '../jarvis/setup/settings';
 import { запроситьРазрешения, чегоНеХватает, type Система } from './macPermissions';
 import { openSettingsWindow, sendUpdateState } from './settingsWindow';
-import { finishLecture, lectureFinishing, lectureState, onLectureState } from './lectureMode';
+import { lectureStateFile, parseLectureCommand, writeLectureState, type LectureCommand } from './lectureCommand';
+import { finishLecture, lectureFinishing, lectureNow, lectureState, onLectureState } from './lectureMode';
 import { configureStudy, showStudy, startRecordingsCleanup } from './study';
 import { uiStrings } from './ui/strings';
 import { startUpdateChecks, updateState } from './updater';
@@ -346,7 +347,13 @@ function refreshTray(): void {
  * Джарвис живёт в трее. Значит ярлык показывает трей: там его состояние и
  * там же все действия, включая настройки и «пройти настройку заново».
  */
-app.on('second-instance', () => {
+app.on('second-instance', (_event, argv) => {
+  // Ключи конспекта — от бота: ни меню, ни окна, фокус не трогаем.
+  const команда = parseLectureCommand(argv);
+  if (команда) {
+    void командаИзвне(команда);
+    return;
+  }
   if (tray && !tray.isDestroyed()) {
     tray.popUpContextMenu();
     return;
@@ -371,11 +378,44 @@ app.on('window-all-closed', () => {});
 app.on('will-quit', () => {
   bridge?.dispose();
   bridge = null;
+  // Второй экземпляр выходит сразу — его «off» затёр бы идущую лекцию первого.
+  if (единственный) записатьСостояниеЛекции('off');
 });
+
+/** `data/lecture-state.json` — что сейчас с конспектом; читает Зум-бот. */
+function записатьСостояниеЛекции(state = lectureState()): void {
+  const сейчас = state === 'off' ? null : lectureNow();
+  writeLectureState(lectureStateFile(PATHS.data), { state, source: сейчас?.source ?? null, course: сейчас?.course ?? null, notesFile: сейчас?.notesFile ?? null });
+}
+
+/** Ключи `--lecture=…` (`lectureCommand.ts`): выполнить, когда мост поднят. */
+async function командаИзвне(команда: LectureCommand | { error: string }): Promise<void> {
+  if ('error' in команда) {
+    console.error(`[main] ключ конспекта не понят: ${команда.error}`);
+    return;
+  }
+  const что = команда.action === 'start' ? `начать, звук: ${команда.source}${команда.course ? `, курс: ${команда.course}` : ''}` : 'закончить';
+  if (!settings.get().onboarded) {
+    console.log(`[main] ключ конспекта (${что}) до конца настройки — пропускаю`);
+    return;
+  }
+  await startVoice();
+  if (!bridge) {
+    console.error(`[main] ключ конспекта (${что}): Джарвис не поднялся — ${voiceError}`);
+    return;
+  }
+  const ответ = await bridge.lectureCommand(команда).catch((error: unknown) => `не вышло: ${error instanceof Error ? error.message : String(error)}`);
+  console.log(`[main] ключ конспекта (${что}): ${ответ}`);
+}
+
+const командаЗапуска = parseLectureCommand(process.argv);
 
 void app.whenReady().then(async () => {
   // Второй экземпляр сюда доходить не должен: ни значка, ни микрофона.
   if (!единственный) return;
+
+  записатьСостояниеЛекции();
+  onLectureState((state) => записатьСостояниеЛекции(state));
 
   // Вид и тема — до первого окна: плашка и настройки открываются уже в них.
   applyAppearance(settings.get());
@@ -397,6 +437,7 @@ void app.whenReady().then(async () => {
 
   if (!settings.get().onboarded) {
     showSettings('onboarding');
+    if (командаЗапуска) void командаИзвне(командаЗапуска);
     // Разрешения спрашиваем и здесь: мастер ведёт человека по шагам, и окна
     // системы должны появиться рядом с ними, а не через неделю, когда он
     // впервые скажет «нажми кнопку».
@@ -405,4 +446,5 @@ void app.whenReady().then(async () => {
   }
   await askPermissions();
   await startVoice();
+  if (командаЗапуска) await командаИзвне(командаЗапуска);
 });
