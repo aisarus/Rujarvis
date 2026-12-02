@@ -291,7 +291,7 @@ export const INCOMPLETE_KEEP_DAYS = 30;
  */
 export function findIncompleteLectures(root: string, now: number = Date.now(), days = INCOMPLETE_KEEP_DAYS): string[] {
   if (!existsSync(root)) return [];
-  const лекции = [...listLectures(root), ...listLectures(root, COURSE_WORDS.ru.unsorted), ...listLectures(root, COURSE_WORDS.en.unsorted)];
+  const лекции = [...listLectures(root), ...NOTES_LANGUAGES.flatMap((я) => listLectures(root, COURSE_WORDS[я].unsorted))];
   const найдено: string[] = [];
   for (const { file, meta } of лекции) {
     const когда = new Date(`${meta.date}T12:00:00`).getTime();

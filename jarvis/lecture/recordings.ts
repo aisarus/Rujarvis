@@ -94,7 +94,7 @@ export function recordingOf(notesFile: string): Recording | null {
 /** Все записи в «Лекциях»: по курсам и «Без курса». Входящие — не лекции. */
 export function listRecordings(root: string): Recording[] {
   if (!existsSync(root)) return [];
-  const неЛекции = new Set<string>([COURSE_WORDS.ru.inbox, COURSE_WORDS.en.inbox]);
+  const неЛекции = new Set<string>(NOTES_LANGUAGES.map((я) => COURSE_WORDS[я].inbox));
   const записи: Recording[] = [];
   for (const папка of readdirSync(root, { withFileTypes: true })) {
     if (!папка.isDirectory() || папка.name.startsWith('.') || неЛекции.has(папка.name)) continue;

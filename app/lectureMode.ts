@@ -121,7 +121,7 @@ export function latestNotesFile(options: Pick<LectureStartOptions, 'outputDir' |
   if (последняя && existsSync(последняя.notesFile)) return последняя.notesFile;
   const { folder: root } = lectureFolder(options.outputDir, options.notesLanguage);
   // «Без курса» — тоже лекции: курс им не нашёлся, а конспект есть.
-  const лекции = [...listLectures(root), ...listLectures(root, COURSE_WORDS.ru.unsorted), ...listLectures(root, COURSE_WORDS.en.unsorted)];
+  const лекции = [...listLectures(root), ...NOTES_LANGUAGES.flatMap((я) => listLectures(root, COURSE_WORDS[я].unsorted))];
   const свежая = лекции.sort((a, b) => a.meta.date.localeCompare(b.meta.date) || (a.meta.start ?? '').localeCompare(b.meta.start ?? '')).at(-1);
   return свежая?.file ?? null;
 }

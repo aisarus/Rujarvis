@@ -612,7 +612,7 @@ export async function renameCourseFolder(root: string, from: string, to: string)
 export function isUnsortedName(name: string): boolean {
   const имя = name.trim().toLowerCase();
   // «Входящие» — тоже не курс: папка конвейера документов.
-  return [COURSE_WORDS.ru.unsorted, COURSE_WORDS.en.unsorted, COURSE_WORDS.ru.inbox, COURSE_WORDS.en.inbox].some((слово) => имя === слово.toLowerCase());
+  return ВСЕ_СЛОВА.flatMap((с) => [с.unsorted, с.inbox]).some((слово) => имя === слово.toLowerCase());
 }
 
 /** Курсы для модели: имя и, если есть, название на иврите — лектор говорит на нём. */

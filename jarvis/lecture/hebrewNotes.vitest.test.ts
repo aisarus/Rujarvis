@@ -6,9 +6,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { hasSummary } from '../notes/style';
 import { readLectureSource, studyPrompt } from '../study/generate';
-import { coursePage, listCourses } from './courses';
+import { coursePage, isUnsortedName, listCourses } from './courses';
 import { finishFromTranscript } from './finishFromTranscript';
-import { findAbandonedLectures } from './recover';
+import { findAbandonedLectures, findIncompleteLectures } from './recover';
 import { FAILED_SECTION, finalPrompt, NOTES_WORDS, notesLanguageOf, sectionFromReply, sectionPrompt } from './session';
 import { lectureFileBase, lectureFolder } from './vault';
 
@@ -73,6 +73,19 @@ describe('конспект на иврите', () => {
     папки.push(root);
     for (const п of ['מיקרו', 'ללא קורס', 'תיבת נכנסים']) await mkdir(path.join(root, п));
     expect(listCourses(root)).toEqual(['מיקרו']);
+    expect(isUnsortedName('ללא קורס')).toBe(true);
+    expect(isUnsortedName('תיבת נכנסים')).toBe(true);
+  });
+
+  it('недописанную лекцию в «ללא קורס» запуск находит и дописывает', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'jarvis-he-'));
+    папки.push(root);
+    const папка = path.join(root, 'ללא קורס');
+    await mkdir(папка);
+    const заметка = path.join(папка, '2026-12-02 1005 הרצאה.md');
+    await writeFile(заметка, ['---', 'course: ללא קורס', 'date: 2026-12-02', '---', '', NOTES_WORDS.he.notes, ''].join('\n'), 'utf8');
+    await writeFile(path.join(папка, '2026-12-02 1005 הרצאה — תמלול.md'), '**[00:10]** הביקוש יורד\n', 'utf8');
+    expect(findIncompleteLectures(root, new Date('2026-12-02T20:00:00').getTime())).toEqual([заметка]);
   });
 
   it('дописывание: заглушка на иврите переделывается на месте, итог встаёт над разделами', async () => {

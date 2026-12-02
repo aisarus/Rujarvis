@@ -29,6 +29,7 @@ import path from 'node:path';
 
 import { tr } from '../locale/language';
 import { mergeGraphSettings, type GraphSettings } from '../notes/graphSettings';
+import { NOTES_LANGUAGES } from '../notes/style';
 import { COURSE_WORDS, listCourses, listLectures, parseFrontmatter, withFormulasMark, withoutFormulasMark } from './courses';
 import { convertNoteFormulas, formulaCalls, formulaCandidates, FormulaStopped, type FormulaChange } from './formulaLines';
 import { vaultOfFolder, type ObsidianState } from './vault';
@@ -157,7 +158,7 @@ function записать(файл: string, данные: string | Buffer): void
 
 /** Папки с лекциями: курсы и «Без курса». */
 function папкиЛекций(root: string): string[] {
-  return [...listCourses(root), COURSE_WORDS.ru.unsorted, COURSE_WORDS.en.unsorted];
+  return [...listCourses(root), ...NOTES_LANGUAGES.map((я) => COURSE_WORDS[я].unsorted)];
 }
 
 /** Все заметки лекций: и в курсах, и «Без курса». */
