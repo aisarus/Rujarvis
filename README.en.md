@@ -31,7 +31,8 @@ you can study from that lecture in its Study window.
   of the lecture with a translation and the lecturer's voice from that minute,
   flashcards, exam practice, problems.
 - **Course files too.** A syllabus, an article, an assignment: drop the file and get
-  a walkthrough in your language in Obsidian and questions on it in Study.
+  a walkthrough in your language in Obsidian. Articles and slides also get questions
+  in Study; a syllabus or an assignment does not.
 
 Notes are in Russian, English or Hebrew. Lectures can be in Hebrew, English, Russian and
 other languages, with settings per course. What has been run live is Hebrew →
@@ -59,8 +60,8 @@ edition installs without any of this.
   class.
 - **Obsidian, preferably.** Notes land in the open vault, in a `Lectures` folder.
   Without Obsidian they go to Jarvis's results folder, as the same `.md` files.
-- **Disk space.** A few gigabytes for the app and models, plus about 280 MB for a
-  90-minute class. Audio older than a week is removed by itself; notes and
+- **Disk space.** A few gigabytes for the app and models, plus about 115 MB per
+  hour of recording (a 90-minute class is about 170 MB). Audio older than a week is removed by itself; notes and
   transcripts stay.
 - **For Zoom on a Mac, macOS 14.2 or later.** On older versions a Zoom lecture is
   recorded through the microphone.
@@ -90,7 +91,7 @@ More in [the install guide](docs/jarvis/install.md#только-конспект
 The notes and the voice assistant together. Windows 10/11, one line in PowerShell.
 
 Where to find it: press **Win**, type `PowerShell`, open "Windows PowerShell".
-Administrator rights are not needed. Copy the whole line, paste it (**Ctrl+V**
+You do not need to run it as administrator. Copy the whole line, paste it (**Ctrl+V**
 or right-click) and press Enter.
 
 ```powershell
@@ -105,8 +106,15 @@ $f = "$env:TEMP\rujarvis-install.ps1"; irm https://raw.githubusercontent.com/ais
 
 The installer puts Git and Node.js in place if they are missing, builds the
 app, downloads a speech model sized to your machine and a voice, adds
-**Rujarvis** to the Start menu and starts it. No administrator rights, no C++
-compiler, no Rust. Running it again updates the install.
+**Rujarvis** to the Start menu and starts it. No C++ compiler, no Rust. No
+administrator rights either, with one exception: if Git or Node.js is installed for
+the first time and cannot go into your user profile, Windows will ask for
+permission. Running it again updates the install.
+
+This line installs command recognition. The lecture model is added with
+`-LectureLanguage he` (on a Mac `--lecture-language he`; another language, another
+code) or with the button in settings. Without it, on Windows the small general
+model listens to the lecture, and on a Mac the lecture is only recorded.
 
 macOS, one line in Terminal.
 
@@ -142,9 +150,12 @@ On first start a short setup walks you through the language, signing in to
 Claude Code, the speech models and a microphone check. Everything can be
 changed later from the tray icon → **Settings**.
 
-You need [Claude Code](https://claude.ai/code) signed in with your own
-subscription for anything beyond direct commands. Codex works as a fallback if
-you have it.
+For anything beyond direct commands you need [Claude Code](https://claude.ai/code)
+or Codex, signed in with your own subscription. With Claude Code present, it does
+the work; without it, Codex replaces it entirely. In assistant tasks one never
+stands in for the other: an exhausted Claude limit does not spend your Codex
+subscription. Notes, Study and file walkthroughs in automatic mode are different:
+if one does not answer, the other is asked; you can keep just one in settings.
 
 **Your own model instead of a subscription** — for powerful computers. If you
 already run Ollama (0.14+), LM Studio or llama.cpp (`llama-server --jinja`),
@@ -222,9 +233,10 @@ it into things you never asked for.
 
 What the hook cannot see: a click by screen coordinates or by element number
 does not say what is being pressed. Codex runs in its own sandbox
-(`workspace-write`: writes only inside the working folder) and gets no desktop
-tools; whether that sandbox has network access is set by Codex's own
-configuration, not by Jarvis — check it if that matters to you. Details:
+(`workspace-write`: writes only inside the working folder). It has no reliable
+hook of its own, so it gets desktop tools through Jarvis's server, and the same
+red-line check runs inside that server. Whether the sandbox has network access is
+set by Codex's own configuration, not by Jarvis — check it if that matters to you. Details:
 [docs/jarvis/architecture.md](docs/jarvis/architecture.md).
 
 ## Where things are
@@ -275,7 +287,9 @@ text of the transcript — and your audio, only if you opt into
 recognition off this machine: the cloud (the "Where speech is recognised"
 switch in settings, Speech tab, plus an `ELEVENLABS_API_KEY`; the key alone turns
 nothing on) or your own whisper.cpp server over the network (`JARVIS_GPU_STT`
-pointing somewhere other than `localhost`). There is no telemetry.
+pointing somewhere other than `localhost`). Rujarvis has no telemetry. An installed
+copy asks GitHub every six hours whether an update is out; nothing about you is
+sent. Claude Code and Codex are their vendors' programs with their own rules.
 
 ## Honest status
 
