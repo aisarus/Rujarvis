@@ -50,6 +50,7 @@ import {
   readCourseInfo,
   type LectureLanguages,
 } from '../jarvis/lecture/courses';
+import { AudioGap } from '../jarvis/lecture/audioGap';
 import { finalizeLecture, moveLecture } from '../jarvis/lecture/finalize';
 import { completeLecture, findAbandonedLectures, findIncompleteLectures, recoverLecture, type Hearing } from '../jarvis/lecture/recover';
 import { HearingMonitor, isSilentChunk } from '../jarvis/lecture/hearing';
@@ -77,6 +78,8 @@ interface Лекция {
   курс: string | null;
   источник: LectureSource;
   слух: HearingMonitor;
+  /** Дошёл ли звук микрофона целиком. Звук компьютера не сверяется: в тишине его просто нет. */
+  пропуск: AudioGap | null;
   /** Строка под кнопками: что со слухом. */
   строка?: string;
 }
@@ -500,6 +503,7 @@ async function начатьЛекцию(subject: string | undefined, options: Le
     курс,
     источник: options.source ?? 'mic',
     слух: монитор,
+    пропуск: zoom ? null : new AudioGap(),
     ...(нечем
       ? {
           строка: tr(
@@ -542,7 +546,16 @@ async function начатьЛекцию(subject: string | undefined, options: Le
 
 /** Звук из аудитории — в конспект, сплошь. */
 export function feedLecture(samples: Float32Array, sampleRate: number): void {
-  идёт?.recorder.push(samples, sampleRate);
+  if (!идёт) return;
+  идёт.recorder.push(samples, sampleRate);
+  const потеря = идёт.пропуск?.take(samples.length / sampleRate) ?? null;
+  if (потеря === null) return;
+  console.error(`[jarvis:lecture] звук теряется: не дошло ${Math.round(потеря)} с`);
+  идёт.строка = tr(
+    `Часть звука с микрофона теряется (уже ${минут(потеря)}). Включите запись на телефоне — потом отдайте её мне кнопкой «Из файла…».`,
+    `Some of the microphone sound is being lost (${минут(потеря)} so far). Record on your phone too — then give me the file with "From a file…".`,
+  );
+  оповестить();
 }
 
 /**
@@ -596,7 +609,7 @@ function недописано(итог: {
 
 /** Разложить по курсу и сказать, что вышло. */
 async function разложить(
-  л: { root: string; notes: NotesLanguage; курс: string | null; when: Date },
+  л: { root: string; notes: NotesLanguage; курс: string | null; when: Date; пропало?: number },
   итог: Awaited<ReturnType<LectureSession['finish']>>,
   extra: { replaceSameDay?: boolean; trash?(file: string): Promise<void>; number?: number } = {},
 ): Promise<string> {
@@ -616,13 +629,20 @@ async function разложить(
     });
     последняя = { notesFile: место.notesFile, root: л.root, notes: л.notes };
     const тема = итог.topic ? tr(`«${итог.topic}» — `, `"${итог.topic}" — `) : '';
+    const неДошло = л.пропало ?? 0;
     const потерян =
-      итог.audioLostSec >= 1
+      (итог.audioLostSec >= 1
         ? tr(
             ` На диск не легло ${минут(итог.audioLostSec)} звука — не хватило места; в записи там тишина.`,
             ` ${минут(итог.audioLostSec)} of audio did not reach the disk — it was full; the recording has silence there.`,
           )
-        : '';
+        : '') +
+      (неДошло > 0
+        ? tr(
+            ` В записи не хватает ${минут(неДошло)}: звук с микрофона дошёл не весь. Есть запись с телефона — отдайте её мне кнопкой «Из файла…».`,
+            ` ${минут(неДошло)} are missing from the recording: not all of the microphone sound arrived. If you recorded on your phone, give me the file with "From a file…".`,
+          )
+        : '');
     if (lectureIncomplete(итог)) {
       // «Конспект готов» здесь было бы неправдой: лимит подписки кончился или
       // распознавание упало — записано всё, а дописано не всё. Учёба по такому
@@ -631,9 +651,10 @@ async function разложить(
       console.error(`[jarvis:lecture] конспект не дописан: курс «${место.course}», лекция ${место.number}; ${чего}`);
       // Вышел из аккаунта — «допишу при следующем запуске» без входа неправда.
       const безВхода = signedOutBrains();
+      const целы = потерян ? tr('Записанное сохранено', 'What was recorded is saved') : tr('Запись и расшифровка целы', 'The recording and transcript are safe');
       const дальше = безВхода.length
-        ? `${signInAdvice(безВхода)} ${tr('Запись и расшифровка целы — после входа допишу сам при следующем запуске Джарвиса.', 'The recording and transcript are safe — once you sign in, I will finish them the next time Jarvis starts.')}`
-        : tr('Запись и расшифровка целы — допишу сам при следующем запуске Джарвиса.', 'The recording and transcript are safe — I will finish them the next time Jarvis starts.');
+        ? `${signInAdvice(безВхода)} ${целы} ${tr('— после входа допишу сам при следующем запуске Джарвиса.', '— once you sign in, I will finish them the next time Jarvis starts.')}`
+        : `${целы} ${tr('— допишу сам при следующем запуске Джарвиса.', '— I will finish them the next time Jarvis starts.')}`;
       return (
         tr(
           `Лекция записана и разложена (${тема}${место.course}, лекция ${место.number}), но конспект не дописан: ${чего}. ${дальше}`,
@@ -679,6 +700,8 @@ export function finishLecture(): Promise<string> | null {
   идёт = null;
   // Хвост записи — последним куском, пока сессия ещё принимает звук.
   была.recorder.flush();
+  const пропало = была.пропуск?.missing() ?? 0;
+  if (пропало > 0) console.error(`[jarvis:lecture] в записи не хватает ${Math.round(пропало)} с звука`);
   дописываемая = была.session;
   // Пока распознавание догоняет, плашка видит, сколько осталось.
   const пульс = setInterval(оповестить, 15_000);
@@ -686,7 +709,7 @@ export function finishLecture(): Promise<string> | null {
   const работа = (async (): Promise<string> => {
     try {
       const итог = await была.session.finish(coursesForModel(была.root));
-      return await разложить({ ...была, when: была.session.startedAt }, итог);
+      return await разложить({ ...была, when: была.session.startedAt, пропало }, итог);
     } finally {
       clearInterval(пульс);
       await была.уши.stop();

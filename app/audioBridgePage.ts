@@ -213,6 +213,7 @@ async function startSystemCapture() {
   mute.gain.value = 0;
   systemProcessor.connect(mute);
   mute.connect(systemContext.destination);
+  keepOutputAwake(systemContext);
   tracks.forEach(function (track) {
     track.onended = function () { fallBackToMicrophone('звук компьютера оборвался'); };
   });
@@ -525,6 +526,16 @@ async function ensureCapture() {
   return capturePromise;
 }
 
+// После тридцати секунд полной тишины на выходе Chromium ведёт контекст не по
+// часам звукового устройства, а по таймеру. На маке, а иногда и на Windows, он
+// отстаёт, и треть звука микрофона пропадает. Неслышный не-ноль держит устройство.
+function keepOutputAwake(context) {
+  const whisper = context.createConstantSource();
+  whisper.offset.value = 1e-8;
+  whisper.connect(context.destination);
+  whisper.start();
+}
+
 async function raiseCapture() {
   const processing = lecture ? lectureProcessing : commandProcessing;
   stream = await navigator.mediaDevices.getUserMedia({
@@ -560,6 +571,7 @@ async function raiseCapture() {
   mute.gain.value = 0;
   processor.connect(mute);
   mute.connect(audioContext.destination);
+  if (lecture) keepOutputAwake(audioContext);
   lastAudioAt = Date.now();
 }
 

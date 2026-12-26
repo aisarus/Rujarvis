@@ -253,6 +253,35 @@ async function слухСЯзыком(): Promise<{ адрес: string; язык�
 }
 
 describe('лекция не пропадает (ревью 10.11.2026)', () => {
+  it('звук с микрофона дошёл не весь: сказано, сколько пропало, и «целы» не обещано', async () => {
+    папка.путь = await mkdtemp(path.join(tmpdir(), 'jarvis-lecture-gap-'));
+    const слух = await поддельныйСлух();
+    const options = { home: папка.путь, outputDir: папка.путь, lectureLanguage: 'he', notesLanguage: 'ru' as const, mainEndpoint: () => слух.адрес };
+    const сейчас = Date.now;
+    let сдвиг = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => сейчас() + сдвиг);
+    try {
+      await mkdir(path.join(папка.путь, 'История'), { recursive: true });
+      for (const [прошло, модель] of [[0, null], [90, null], [90, "You've hit your limit"]] as const) {
+        поломка.модель = модель;
+        await startLecture('История', options);
+        feedLecture(речь(6), 16_000);
+        сдвиг += прошло * 1000;
+        const ответ = await finishLecture();
+        if (прошло === 0) expect(ответ).not.toMatch(/не хватает/u);
+        else expect(ответ).toMatch(/В записи не хватает 2 мин/u);
+        if (модель) {
+          expect(ответ).toMatch(/Записанное сохранено — допишу сам/u);
+          expect(ответ).not.toMatch(/целы/u);
+        }
+      }
+    } finally {
+      vi.restoreAllMocks();
+      поломка.модель = null;
+      await слух.закрыть();
+    }
+  });
+
   it('кончился лимит подписки: «готов» не говорится, учёба не заготавливается; следующий запуск дописывает', async () => {
     папка.путь = await mkdtemp(path.join(tmpdir(), 'jarvis-lecture-limit-'));
     const слух = await поддельныйСлух();

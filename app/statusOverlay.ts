@@ -726,10 +726,18 @@ export function createStatusOverlay(options: StatusOverlayOptions = {}): StatusO
   let ожидание: ReturnType<typeof setTimeout> | null = null;
   let похоронено = false;
 
+  // Состояние, посланное до загрузки страницы, до неё не доходит.
+  function досказать(): void {
+    window.webContents.once('did-finish-load', () => {
+      if (последнее) send(последнее);
+    });
+  }
+
   const поднять = (): void => {
     ожидание = null;
     window = openWindow(pagePath, () => размер(крупно, вид));
     window.webContents.once('render-process-gone', revive);
+    досказать();
   };
 
   function revive(): void {
@@ -756,6 +764,7 @@ export function createStatusOverlay(options: StatusOverlayOptions = {}): StatusO
   }
 
   window.webContents.once('render-process-gone', revive);
+  досказать();
 
   /**
    * Отправка в окно.

@@ -690,8 +690,9 @@ jobs:
 
       - name: 'Конспект с подставного микрофона: плашка, запись, расшифровка'
         if: ${{ !cancelled() }}
-        # Речь — публичный образец whisper.cpp, дважды с паузами: лекции
-        # владельца в облако не уходят. Claude Code и Codex здесь не вошли,
+        # Речь — публичный образец whisper.cpp, шесть раз с паузами: лекции
+        # владельца в облако не уходят. Длиннее минуты — потеря звука, которая
+        # начинается с тридцатой секунды, на короткой записи не видна. Claude Code и Codex здесь не вошли,
         # поэтому итога конспекта нет и не ждётся: проверяются звук и слух.
         run: |
           set -o pipefail
@@ -701,7 +702,7 @@ jobs:
           import sys, wave
           src = wave.open(sys.argv[1]); p = src.getparams(); frames = src.readframes(src.getnframes())
           pause = b'\x00' * (p.sampwidth * p.nchannels * p.framerate * 2)
-          out = wave.open(sys.argv[2], 'wb'); out.setparams(p); out.writeframes(frames + pause + frames + pause); out.close()
+          out = wave.open(sys.argv[2], 'wb'); out.setparams(p); out.writeframes((frames + pause) * 6); out.close()
           PY
           # Для разбора: слышит ли подставной микрофон файл без переноса службы
           # звука из песочницы (notes-check его переносит). Не проверка — справка.

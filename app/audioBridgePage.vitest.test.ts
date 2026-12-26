@@ -208,6 +208,46 @@ describe('режим лекции', () => {
     expect(9 * КУСОК - куски.reduce((n, к) => n + к.length, 0)).toBeLessThan(16000);
   });
 
+  it('запись лекции не остаётся без выхода звука: на нём неслышный, но не нулевой сигнал', async () => {
+    // Полная тишина на выходе — и через 30 секунд Chromium теряет треть микрофона.
+    const запустить = async (лекция: boolean): Promise<number[]> => {
+      const слышно: number[] = [];
+      const обработчики = new Map<string, (event: unknown, value: unknown) => unknown>();
+      const выход = {};
+      const узел = (): Record<string, unknown> => ({ gain: { value: 1 }, connect: () => undefined, disconnect: () => undefined });
+      class AudioContext {
+        sampleRate = 16000;
+        destination = выход;
+        createMediaStreamSource = узел;
+        createScriptProcessor = узел;
+        createGain = узел;
+        createConstantSource(): unknown {
+          const offset = { value: 1 };
+          let куда: unknown = null;
+          return { offset, connect: (к: unknown) => { куда = к; }, start: () => { if (куда === выход) слышно.push(offset.value); } };
+        }
+      }
+      const дорожка = { readyState: 'live', getSettings: () => ({}), stop: () => undefined };
+      const контекст = createContext({
+        require: () => ({ ipcRenderer: { on: (c: string, h: (event: unknown, value: unknown) => unknown) => обработчики.set(c, h), send: () => undefined } }),
+        setInterval: () => 0,
+        setTimeout: () => 0,
+        clearTimeout: () => undefined,
+        console,
+        AudioContext,
+        navigator: { mediaDevices: { getUserMedia: async () => ({ getAudioTracks: () => [дорожка], getTracks: () => [дорожка] }) } },
+      });
+      new Script(тело).runInContext(контекст);
+      if (лекция) await обработчики.get('jarvis-audio:lecture')?.(null, { on: true });
+      else await (new Script('ensureCapture()').runInContext(контекст) as Promise<void>);
+      return слышно;
+    };
+    const [уровень] = await запустить(true);
+    expect(уровень).toBeGreaterThan(0);
+    expect(уровень).toBeLessThan(1e-6);
+    expect(await запустить(false)).toEqual([]);
+  });
+
   it('фразы для команд в лекции — с обычным порогом: далёкий лектор слуху команд не нужен', async () => {
     for (const лекция of [false, true]) {
       const { отправлено, звук } = await страница(лекция);
