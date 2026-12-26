@@ -88,6 +88,11 @@ Set-StrictMode -Version Latest
 # 21.10.2026 половина установки читалась как «╨Я╨░╨┐╨║╨░».
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
+# Замершая связь: git и npm сами ждали бы её без конца или по пять минут.
+$env:GIT_HTTP_LOW_SPEED_LIMIT = '1000'
+$env:GIT_HTTP_LOW_SPEED_TIME = '60'
+$env:npm_config_fetch_timeout = '60000'
+
 $RepoUrl = 'https://github.com/aisarus/Rujarvis.git'
 $SourceDir = Join-Path $InstallRoot 'src'
 
@@ -745,6 +750,14 @@ function Start-Jarvis {
     Start-Process -FilePath $Electron -ArgumentList "`"$Entry`"$HomeArgument" -WorkingDirectory $SourceDir
 }
 
+# Обновление сорвалось — открыть прежнюю версию, если есть что открывать.
+function Start-PreviousJarvis {
+    if ($NoLaunch) { return }
+    $oldElectron = Join-Path $SourceDir 'node_modules\electron\dist\electron.exe'
+    $oldEntry = Join-Path $SourceDir 'dist\app\main.cjs'
+    if ((Test-Path $oldElectron) -and (Test-Path $oldEntry)) { Start-Jarvis -Electron $oldElectron -Entry $oldEntry }
+}
+
 
 # ---------------------------------------------------------------------------
 
@@ -764,7 +777,8 @@ Install-WithWinget -Id 'OpenJS.NodeJS.LTS' -Command 'node' -DisplayName 'Node.js
 # в проекте. Дальше Assert-PnpmVersion сверится с package.json и поправит.
 if (-not (Test-Command 'pnpm')) { Install-Pnpm -Version '9.15.9' }
 
-if (Stop-RunningJarvis -SourceDir $SourceDir) {
+$WasRunning = Stop-RunningJarvis -SourceDir $SourceDir
+if ($WasRunning) {
     if ($NoLaunch) { Write-Ok 'Работающий Джарвис закрыт; после установки запустите его ярлыком.' }
     else { Write-Ok 'Работающий Джарвис закрыт; после установки он запустится заново.' }
 }
@@ -881,9 +895,20 @@ if ($PreviousCommit) {
 
 if ($PreviousCommit) {
     Write-Note "Обновляю $SourceDir ($What)"
+    # Клон делается с `--depth 1 --branch`, а это подразумевает
+    # `--single-branch`: обычный `fetch origin <ветка>` не заводит
+    # `origin/<ветка>`, и `checkout` падал с «pathspec did not match» — сменить
+    # ветку без удаления папки было нельзя. Refspec заводит ссылку явно, а
+    # `checkout -B` переводит на неё; отдельный `pull` после этого не нужен.
+    $fetch = if ($Ref) { @('--no-tags', 'origin', "+refs/tags/${Ref}:refs/tags/${Ref}") }
+        else { @('origin', "+refs/heads/${Branch}:refs/remotes/origin/${Branch}") }
+    try { Invoke-Checked -FilePath 'git' -Arguments (@('-C', $SourceDir, 'fetch') + $fetch) -What 'git fetch' }
+    catch {
+        # Файлы ещё прежние: закрытый для обновления Джарвис открывается снова.
+        if ($WasRunning) { Start-PreviousJarvis }
+        throw "Не удалось скачать обновление с GitHub ($($_.Exception.Message)). Проверьте интернет и запустите установку ещё раз; до тех пор работает прежняя версия."
+    }
     if ($Ref) {
-        Invoke-Checked -FilePath 'git' -Arguments @(
-            '-C', $SourceDir, 'fetch', '--no-tags', 'origin', "+refs/tags/${Ref}:refs/tags/${Ref}") -What 'git fetch'
         # Установка новее выпуска (стояла на вершине main до первых выпусков) —
         # назад не ставим: данные новой версии старая может не понять.
         $mine = Get-GitOutput -Arguments @('-C', $SourceDir, 'log', '-1', '--format=%ct', 'HEAD')
@@ -894,13 +919,6 @@ if ($PreviousCommit) {
             Invoke-Checked -FilePath 'git' -Arguments @('-C', $SourceDir, 'checkout', '--detach', "refs/tags/$Ref") -What 'git checkout'
         }
     } else {
-        # Клон делается с `--depth 1 --branch`, а это подразумевает
-        # `--single-branch`: обычный `fetch origin <ветка>` не заводит
-        # `origin/<ветка>`, и `checkout` падал с «pathspec did not match» — сменить
-        # ветку без удаления папки было нельзя. Refspec заводит ссылку явно, а
-        # `checkout -B` переводит на неё; отдельный `pull` после этого не нужен.
-        Invoke-Checked -FilePath 'git' -Arguments @(
-            '-C', $SourceDir, 'fetch', 'origin', "+refs/heads/${Branch}:refs/remotes/origin/${Branch}") -What 'git fetch'
         Invoke-Checked -FilePath 'git' -Arguments @(
             '-C', $SourceDir, 'checkout', '-B', $Branch, "origin/${Branch}") -What 'git checkout'
     }
@@ -967,11 +985,7 @@ try {
         Invoke-Checked -FilePath 'pnpm' -Arguments @('install', '--frozen-lockfile') -What 'pnpm install (откат)'
         Invoke-Checked -FilePath 'pnpm' -Arguments @('build') -What 'pnpm build (откат)'
         Write-Ok 'Прежняя версия собрана и работает как раньше.'
-        if (-not $NoLaunch) {
-            $oldElectron = Join-Path $SourceDir 'node_modules\electron\dist\electron.exe'
-            $oldEntry = Join-Path $SourceDir 'dist\app\main.cjs'
-            if (Test-Path $oldElectron) { Start-Jarvis -Electron $oldElectron -Entry $oldEntry }
-        }
+        Start-PreviousJarvis
         throw "Обновление не удалось: новая версия не собралась ($reason). Возвращена прежняя версия — Джарвис работает как раньше."
     }
     Write-Ok 'Приложение собрано.'

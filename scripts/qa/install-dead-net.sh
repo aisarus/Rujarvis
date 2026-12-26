@@ -83,3 +83,19 @@ grep -E 'загрузка|модель|программа' "$log" | head -5
 [ "$(find "$home/models/whisper-gpu" -name '*.bin' | wc -l)" -ge 2 ] || fail 'моделей не две'
 [ -z "$(find "$home" -maxdepth 3 -name '*.partial' -print -quit)" ] || fail 'остались недокачанные куски'
 echo 'прошло: с интернетом всё доведено до конца'
+
+# Обновление без интернета при открытом Джарвисе: прежняя версия открывается снова.
+running() { pgrep -f "$home/src/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron" | head -1; }
+open "$HOME/Applications/Rujarvis.app"
+for _ in $(seq 30); do [ -n "$(running)" ] && break; sleep 1; done
+before="$(running)"
+[ -n "$before" ] || fail 'Джарвис не открылся: проверять нечего'
+touch "$dead"
+bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en >"$log" 2>&1 </dev/null && fail 'обновление без интернета сказало, что всё хорошо'
+rm -f "$dead"
+grep -q 'ту же команду ещё раз' "$log" || fail 'обновление без интернета не объяснило, что делать'
+sleep 5
+after="$(running)"
+[ -n "$after" ] || fail 'после сорванного обновления Джарвис не открыт'
+[ "$after" != "$before" ] || fail 'обновление не дошло до закрытия Джарвиса: проверять нечего'
+echo 'прошло: обновление без интернета — прежний Джарвис открыт снова'

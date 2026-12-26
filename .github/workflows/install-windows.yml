@@ -282,6 +282,23 @@ jobs:
           elseif ($main.Count -ne 1) { $failed = "после переустановки должен работать ровно один Джарвис, а их $($main.Count)" }
           elseif ($decoy.HasExited) { $failed = 'погашена приманка с тем же именем по чужому пути' }
 
+          # Обновление без интернета: внятный отказ, и прежний Джарвис открыт снова.
+          if (-not $failed) {
+            $said = ''
+            $env:HTTPS_PROXY = 'http://127.0.0.1:9'
+            try { & .\install.ps1 -Branch $branch -WhisperModel tiny *>&1 | Out-Null } catch { $said = "$_" }
+            finally { Remove-Item Env:HTTPS_PROXY }
+            # Отказ git и ожидался; иначе его кодом кончится весь шаг.
+            $global:LASTEXITCODE = 0
+            Start-Sleep -Seconds 10
+            $back = @(Get-CimInstance Win32_Process -Filter "Name = 'electron.exe'" |
+              Where-Object { $_.ExecutablePath -ieq $electron -and $_.CommandLine -match 'app\\main\.cjs' })
+            "без интернета сказано: $said"
+            if ($said -notmatch 'Проверьте интернет') { $failed = 'обновление без интернета не сказало, что случилось' }
+            elseif ($back.Count -ne 1) { $failed = "после сорванного обновления Джарвисов $($back.Count), а не один" }
+            elseif ($back[0].ProcessId -eq $main[0].ProcessId) { $failed = 'обновление не дошло до закрытия Джарвиса: проверять нечего' }
+          }
+
           # Убираем за собой — только свои: процессы по пути установки и приманку
           # по pid. И дожидаемся выхода: на маке недогашенный Джарвис перехватил
           # ввод следующей проверки (4e951e3).
