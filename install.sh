@@ -84,8 +84,15 @@ $AGAIN"
 # молчат по пять минут; здесь интернета нет три проверки подряд — команда
 # прерывается, и die_step говорит, что случилось.
 NET_LOST=0
+tree_of() {
+  local child
+  for child in $(pgrep -P "$1" 2>/dev/null || true); do tree_of "$child"; done
+  printf '%s\n' "$1"
+}
+
 guard() {
-  local code=0 dog
+  local code=0 dog lost="${TMPDIR:-/tmp}/rujarvis-net-lost-$$"
+  rm -f "$lost"
   (
     me="$(exec sh -c 'echo $PPID')"
     misses=0
@@ -93,17 +100,23 @@ guard() {
       if online; then misses=0; continue; fi
       misses=$((misses + 1))
       [ "$misses" -ge 3 ] || continue
-      for child in $(pgrep -P $$ 2>/dev/null || true); do
-        [ "$child" = "$me" ] || kill_tree "$child"
-      done
+      stuck="$(for child in $(pgrep -P $$ 2>/dev/null || true); do
+        [ "$child" = "$me" ] || tree_of "$child"
+      done)"
+      : > "$lost"
+      # npm на TERM не выходит, пока не закроются его же замершие соединения.
+      kill -TERM $stuck 2>/dev/null || true
+      sleep 5
+      kill -KILL $stuck 2>/dev/null || true
       exit 0
     done
   ) >/dev/null 2>&1 &
   dog=$!
   "$@" || code=$?
-  kill "$dog" 2>/dev/null || true
-  # Сторож кончил сам или команда снята сигналом TERM (143) — прервал её он.
-  if { wait "$dog" 2>/dev/null || [ "$code" -eq 143 ]; } && [ "$code" -ne 0 ]; then NET_LOST=1; fi
+  [ -e "$lost" ] || kill "$dog" 2>/dev/null || true
+  wait "$dog" 2>/dev/null || true
+  if [ -e "$lost" ] && [ "$code" -ne 0 ]; then NET_LOST=1; fi
+  rm -f "$lost"
   return "$code"
 }
 

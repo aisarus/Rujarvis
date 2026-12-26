@@ -416,6 +416,13 @@ if [ "$(uname -s)" = "Darwin" ]; then
   check 'сторож: без сети зависшая команда прервана' "$([ "$code" -ne 0 ] && [ $((SECONDS - began)) -lt 20 ] && printf 'да')"
   check 'сторож: помечено, что пропал интернет' "$([ "$NET_LOST" = "1" ] && printf 'да')"
   check 'сторож: от прерванной команды ничего не осталось' "$(pgrep -P $$ sleep >/dev/null || printf 'да')"
+  # Так ведёт себя npm: сигнал остановки получил, а не уходит.
+  NET_LOST=0
+  stubborn() { ( trap '' TERM; sleep 60; true ); }
+  began=$SECONDS
+  guard stubborn 2>/dev/null
+  code=$?
+  check 'сторож: команда, глухая к остановке, снята' "$([ "$code" -ne 0 ] && [ $((SECONDS - began)) -lt 20 ] && [ "$NET_LOST" = "1" ] && printf 'да')"
   NET_LOST=0
   online() { return 0; }
   guard fine
