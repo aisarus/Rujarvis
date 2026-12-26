@@ -17,7 +17,7 @@ async function main(): Promise<void> {
     dir,
     onProgress: (что, p) => {
       const строка =
-        p.stage === 'downloading' && typeof p.ratio === 'number'
+        p.stage === 'downloading' && typeof p.ratio === 'number' && !p.message
           ? `${что}: ${Math.floor(p.ratio * 10) * 10}%`
           : `${что}: ${p.message ?? p.stage}`;
       if (строка !== последняя) console.log(`  ${строка}`);
@@ -29,6 +29,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error(`Не поставилось: ${error instanceof Error ? error.message : String(error)}`);
-  process.exitCode = 1;
+  // Выход явный: зависшие соединения держат процесс ещё минуты после отказа.
+  process.stderr.write(`Не поставилось: ${error instanceof Error ? error.message : String(error)}\n`, () => process.exit(1));
 });
