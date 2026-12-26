@@ -86,6 +86,8 @@ const ru = {
   noAgentTitle: 'Агент не подключён',
   noAgentHint:
     'Без Claude Code или Codex Джарвис выполняет только прямые команды: открыть и закрыть программу, клавиши, вкладки, прокрутку. На остальное он ответит, чего не хватает. Вернитесь к агентам и войдите — или начните так и подключите позже в настройках.',
+  noAgentHintNotes:
+    'Без Claude Code или Codex лекция запишется и расшифруется, но конспекта не будет. Вернитесь к агентам и войдите — или начните так и подключите позже в настройках.',
   noAgentBack: 'Вернуться к агентам',
   stepReadyHint: 'Нажмите Ctrl + Space, скажите, нажмите ещё раз — или просто скажите «Джарвис». «Стоп» останавливает работу, «тишина» — речь.',
 
@@ -355,6 +357,8 @@ const en: UiStrings = {
   noAgentTitle: 'No agent connected',
   noAgentHint:
     'Without Claude Code or Codex, Jarvis handles only direct commands: opening and closing apps, keys, tabs, scrolling. For anything else it will say what is missing. Go back to the agents and sign in — or start now and connect one later in settings.',
+  noAgentHintNotes:
+    'Without Claude Code or Codex, the lecture is recorded and transcribed, but there will be no notes. Go back to the agents and sign in — or start now and connect one later in settings.',
   noAgentBack: 'Back to agents',
   stepReadyHint: 'Press Ctrl + Space, speak, press it again — or just say "Jarvis". "Stop" stops the work, "silence" stops the talking.',
 

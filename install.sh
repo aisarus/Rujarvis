@@ -460,7 +460,18 @@ export npm_config_fetch_timeout=60000
 # Сначала исходники, потом проверка версий Node и pnpm: нужные версии написаны
 # в самом проекте (.nvmrc и packageManager), и до загрузки их неоткуда узнать.
 
+# Обновление сорвалось до того, как тронуло файлы, — прежний Джарвис открывается снова.
+WAS_RUNNING=0
+sources_failed() {
+  if [ "$WAS_RUNNING" = "1" ] && [ "$LAUNCH" = "1" ] && [ -d "$APP_DIR" ]; then
+    note 'Открываю прежнюю версию снова.'
+    open "$APP_DIR" || true
+  fi
+  die_step 'скачать исходники с GitHub'
+}
+
 if stop_running_jarvis; then
+  WAS_RUNNING=1
   if [ "$LAUNCH" = "1" ]; then ok 'Работающий Джарвис закрыт; после установки он запустится заново.'
   else ok 'Работающий Джарвис закрыт; после установки запустите его ярлыком.'; fi
 fi
@@ -517,7 +528,7 @@ if [ -n "$PREVIOUS_COMMIT" ]; then
     git -C "$SOURCE_DIR" stash push -m "$stash_name" >/dev/null 2>&1 || true
   fi
   if [ -n "$REF" ]; then
-    guard git -C "$SOURCE_DIR" fetch --no-tags origin "+refs/tags/$REF:refs/tags/$REF"     || die_step 'скачать исходники с GitHub'
+    guard git -C "$SOURCE_DIR" fetch --no-tags origin "+refs/tags/$REF:refs/tags/$REF"     || sources_failed
     # Установка новее выпуска (стояла на вершине main до первых выпусков) —
     # назад не ставим: данные новой версии старая может не понять.
     mine="$(git -C "$SOURCE_DIR" log -1 --format=%ct HEAD 2>/dev/null || echo 0)"
@@ -534,7 +545,7 @@ if [ -n "$PREVIOUS_COMMIT" ]; then
     # `origin/<ветка>`, и `checkout` падал с «pathspec did not match» — сменить
     # ветку без удаления папки было нельзя. Refspec заводит ссылку явно, а
     # `checkout -B` переводит на неё; отдельный `pull` после этого не нужен.
-    guard git -C "$SOURCE_DIR" fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"     || die_step 'скачать исходники с GitHub'
+    guard git -C "$SOURCE_DIR" fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"     || sources_failed
     git -C "$SOURCE_DIR" checkout -B "$BRANCH" "origin/$BRANCH"     || die 'Не удалось выполнить: git checkout'
     # Вершина ветки, а не «что-то из неё»: между fetch и checkout ничего не
     # пропало, и человек получает ровно то, что лежит в origin сейчас.

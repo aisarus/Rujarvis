@@ -529,6 +529,8 @@ async function ensureCapture() {
 // После тридцати секунд полной тишины на выходе Chromium ведёт контекст не по
 // часам звукового устройства, а по таймеру. На маке, а иногда и на Windows, он
 // отстаёт, и треть звука микрофона пропадает. Неслышный не-ноль держит устройство.
+// Для команд — только на маке: на Windows открытый выход мог бы не дать
+// компьютеру заснуть, а терял он звук там лишь изредка.
 function keepOutputAwake(context) {
   const whisper = context.createConstantSource();
   whisper.offset.value = 1e-8;
@@ -571,7 +573,7 @@ async function raiseCapture() {
   mute.gain.value = 0;
   processor.connect(mute);
   mute.connect(audioContext.destination);
-  if (lecture) keepOutputAwake(audioContext);
+  if (lecture || IS_MAC) keepOutputAwake(audioContext);
   lastAudioAt = Date.now();
 }
 

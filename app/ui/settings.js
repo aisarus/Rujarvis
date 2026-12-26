@@ -528,7 +528,7 @@ function агентГотов() {
 function noAgentCard() {
   const s = t();
   const node = el(`<div class="card" id="no-agent"><h2>${s.noAgentTitle}</h2>
-    <p class="hint" style="margin:8px 0 0">${s.noAgentHint}</p>
+    <p class="hint" style="margin:8px 0 0">${notesOnly() ? s.noAgentHintNotes : s.noAgentHint}</p>
     <div class="row" style="justify-content:flex-start;margin-top:12px">
       <button class="btn primary" data-act="to-agents">${s.noAgentBack}</button>
     </div></div>`);

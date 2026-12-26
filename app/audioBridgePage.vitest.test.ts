@@ -245,7 +245,8 @@ describe('режим лекции', () => {
     const [уровень] = await запустить(true);
     expect(уровень).toBeGreaterThan(0);
     expect(уровень).toBeLessThan(1e-6);
-    expect(await запустить(false)).toEqual([]);
+    // Слух команд — только на маке, см. keepOutputAwake.
+    expect(await запустить(false)).toHaveLength(process.platform === 'darwin' ? 1 : 0);
   });
 
   it('фразы для команд в лекции — с обычным порогом: далёкий лектор слуху команд не нужен', async () => {
