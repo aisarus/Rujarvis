@@ -51,7 +51,7 @@ edition installs without any of this.
 
 ### What the notes need
 
-- **Windows 10/11 with an NVIDIA graphics card, or a Mac on macOS 13 or later.** On
+- **Windows 10/11 with an NVIDIA graphics card, or a Mac on macOS 13.5 or later.** On
   Windows without NVIDIA the installer does not set up recognition, and a lecture is
   only recorded. A button in settings can install it, but without a graphics card this
   is untested and probably many times slower than the lecture itself.
@@ -120,7 +120,8 @@ macOS, one line in Terminal.
 
 Where to find it: press **Cmd+Space**, type `Terminal`, press Enter. It ships
 with macOS — nothing to install. Copy the whole line, paste it (**Cmd+V**) and
-press Enter. The system asks for your password once if Homebrew is needed.
+press Enter. No password is needed. If an Apple window offers the developer tools,
+press "Install": the installer waits for it.
 
 ```bash
 f=/tmp/rujarvis-install.sh; curl -fsSL https://raw.githubusercontent.com/aisarus/Rujarvis/main/install.sh -o "$f" && bash "$f" --language en
@@ -128,11 +129,11 @@ f=/tmp/rujarvis-install.sh; curl -fsSL https://raw.githubusercontent.com/aisarus
 
 Through a file as well, not `curl | bash`. The reason is measured: a script
 arriving through a pipe has an already-empty `stdin` and cannot ask you
-anything — a prompt from Homebrew, corepack or pnpm fails silently instead of
+anything — a prompt from corepack or pnpm fails silently instead of
 reaching you. Run from a file, `stdin` stays your terminal, and flags read
 normally, without `-s --`.
 
-Same order: Homebrew, Git and Node.js are installed if missing, the app is
+macOS 13.5 or newer is needed. Git and Node.js are installed if missing, the app is
 built, the speech models are downloaded, **Rujarvis** lands in `~/Applications`.
 Voice, the conversation and Claude Code work the same as on Windows. Driving
 other windows — focus, keys, screenshots, reading elements — works on macOS
@@ -331,7 +332,7 @@ This is an early version, in closed beta.
   and browser still work without it.
 - GPU recognition is optional: `pnpm jarvis:gpu-stt` installs whisper.cpp and
   the small model (Windows — the CUDA build for NVIDIA cards, about 900 MB;
-  Mac — `brew install whisper-cpp`, Metal) into the Jarvis folder, and Jarvis
+  Mac — a ready-made Metal build) into the Jarvis folder, and Jarvis
   starts its own server on this machine. Check it with
   `pnpm jarvis:gpu-stt-check`. Without it, voice commands are recognised on the CPU
   and lectures are only recorded. Your own server over the network — `JARVIS_GPU_STT`.
