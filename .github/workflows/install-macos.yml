@@ -12,6 +12,16 @@ name: Install on macOS
 
 on:
   workflow_dispatch:
+    # ВРЕМЕННО, до слияния: приёмщику нужен настоящий мак.
+    inputs:
+      script:
+        description: сценарий bash в base64
+        default: ''
+      runner:
+        default: macos-15
+      bare:
+        description: спрятать Homebrew, Node и sudo
+        default: 'yes'
   # Ветки разбора — не изменения кода.
   #
   # `coderabbit/**` делает `scripts/coderabbit-full-review.mjs`: это срезы уже
@@ -33,6 +43,7 @@ permissions:
 
 jobs:
   install:
+    if: ${{ !inputs.script }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -570,6 +581,7 @@ jobs:
         run: tail -100 /tmp/install.log || true
 
   notes:
+    if: ${{ !inputs.script }}
     # Вариант «только конспекты» — его ставят первым тестерам на маке
     # (26.10.2026): MacBook Pro 2019 на Intel и MacBook Air. Поэтому две
     # машины, Apple Silicon и Intel, и каждая чистая: полный Джарвис из
@@ -776,7 +788,7 @@ jobs:
     name: пропал интернет
     runs-on: macos-latest
     timeout-minutes: 90
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.script
     steps:
       - uses: actions/checkout@v4
       - name: Голый мак
@@ -791,7 +803,7 @@ jobs:
     name: мак с Homebrew
     runs-on: macos-latest
     timeout-minutes: 60
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.script
     steps:
       - uses: actions/checkout@v4
       - name: Homebrew с распознаванием и Node
@@ -815,3 +827,33 @@ jobs:
           cd "$HOME/Library/Application Support/Rujarvis/src"
           curl -fsSL -o "$RUNNER_TEMP/jfk.wav" https://github.com/ggml-org/whisper.cpp/raw/master/samples/jfk.wav
           pnpm jarvis:notes-check -- --file="$RUNNER_TEMP/jfk.wav" --expect=country --language=en 2>&1 | tail -20
+
+  by-hand:
+    name: мак приёмщика
+    if: ${{ inputs.script }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Голый мак
+        if: inputs.bare == 'yes'
+        run: |
+          bash scripts/qa/clean-mac.sh homebrew
+          mkdir -p /tmp/no-sudo
+          printf '#!/bin/sh\necho "$*" >> /tmp/sudo-asked\nexit 1\n' > /tmp/no-sudo/sudo
+          chmod +x /tmp/no-sudo/sudo
+          echo 'PATH=/tmp/no-sudo:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' >> "$GITHUB_ENV"
+      - name: Сценарий
+        env:
+          SCRIPT: ${{ inputs.script }}
+        run: |
+          mkdir -p "$HOME/out"
+          printf '%s' "$SCRIPT" | base64 -D > /tmp/by-hand.sh
+          cd "$HOME"
+          bash /tmp/by-hand.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: out
+          path: ~/out
+          if-no-files-found: ignore
