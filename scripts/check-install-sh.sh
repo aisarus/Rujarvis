@@ -165,9 +165,73 @@ check 'версию pnpm спрашивают в папке проекта' \
 check 'есть запасная установка pnpm в свою папку' \
   "$(grep -q 'npm_config_prefix=' "$SCRIPT" && printf 'да')"
 
-# sudo зовёт только установщик Homebrew — свой и в своём разговоре с человеком.
-check 'установщик сам не зовёт sudo' \
+check 'установщик не зовёт sudo' \
   "$(! grep -qE '^[^#]*\bsudo\b' "$SCRIPT" && printf 'да')"
+
+# Homebrew на macOS до 15 и на Intel собирает из исходников часами, а на голом
+# маке без пароля не ставится вовсе.
+check 'установщик ничего не ставит через Homebrew' \
+  "$(! grep -qE '^[^#]*(brew (install|upgrade)|Homebrew/install)' "$SCRIPT" && printf 'да')"
+
+# --- скачивание: обрыв, чужой файл, честный файл ------------------------------
+
+net="$(mktemp -d)"
+printf 'настоящий файл' > "$net/source"
+good_sum="$(sha256_of "$net/source")"
+case "$(uname -s)" in MINGW*|MSYS*) source_url="file:///$(cygpath -m "$net/source")" ;; *) source_url="file://$net/source" ;; esac
+FETCH_PAUSE=0
+
+( fetch_checked "$source_url" "$net/fresh" "$good_sum" ) >/dev/null 2>&1
+check 'файл с верной суммой скачивается' "$([ $? -eq 0 ] && cmp -s "$net/source" "$net/fresh" && printf 'да')"
+
+( fetch_checked "file://$net/net-takogo" "$net/fresh" "$good_sum" ) >/dev/null 2>&1
+check 'уже скачанный целиком файл сети не требует' "$([ $? -eq 0 ] && printf 'да')"
+
+printf 'чужой и притом куда более длинный файл' > "$net/alien"
+( fetch_checked "$source_url" "$net/alien" "$good_sum" ) >/dev/null 2>&1
+check 'чужой кусок на месте файла — скачивается заново' "$([ $? -eq 0 ] && cmp -s "$net/source" "$net/alien" && printf 'да')"
+
+( fetch_checked "$source_url" "$net/wrong" 'не та сумма' ) >/dev/null 2>&1
+check 'подменённый файл не принимается и не остаётся' "$([ $? -ne 0 ] && [ ! -e "$net/wrong" ] && printf 'да')"
+
+( fetch_checked "file://$net/net-takogo" "$net/none" "$good_sum" ) >/dev/null 2>&1
+check 'не скачалось — отказ, а не успех' "$([ $? -ne 0 ] && printf 'да')"
+
+( online() { return 1; }; die_step 'проба' ) >"$net/said" 2>&1
+check 'без сети человек читает про интернет и что запустить снова' \
+  "$(grep -q 'Пропал интернет' "$net/said" && grep -q 'ту же команду ещё раз' "$net/said" && printf 'да')"
+( online() { return 0; }; die_step 'проба' ) >"$net/said" 2>&1
+check 'сеть есть — про интернет не врём' "$(! grep -q 'Пропал интернет' "$net/said" && grep -q 'проба' "$net/said" && printf 'да')"
+rm -rf "$net"
+unset FETCH_PAUSE
+
+# --- Node: своё из папки Джарвиса не теряется ----------------------------------
+
+node_probe="$(mktemp -d)"
+mkdir -p "$node_probe/new/bin" "$node_probe/new/lib/node_modules/npm" \
+  "$node_probe/home/bin" "$node_probe/home/lib/node_modules/npm" "$node_probe/home/lib/node_modules/@openai/codex"
+printf 'новый' > "$node_probe/new/bin/node"; printf 'новый' > "$node_probe/new/bin/npm"; printf 'новый' > "$node_probe/new/lib/node_modules/npm/v"
+printf 'старый' > "$node_probe/home/bin/node"; printf 'codex' > "$node_probe/home/bin/codex"; printf 'старый' > "$node_probe/home/lib/node_modules/npm/old"
+place_node "$node_probe/new" "$node_probe/home"
+check 'Node и npm заменяются целиком' \
+  "$([ "$(cat "$node_probe/home/bin/node")" = 'новый' ] && [ -f "$node_probe/home/lib/node_modules/npm/v" ] && [ ! -e "$node_probe/home/lib/node_modules/npm/old" ] && printf 'да')"
+check 'поставленный раньше Codex при этом цел' \
+  "$([ -f "$node_probe/home/bin/codex" ] && [ -d "$node_probe/home/lib/node_modules/@openai/codex" ] && printf 'да')"
+rm -rf "$node_probe"
+
+if have node && have npm; then
+  check 'Node из будущего не годится, а нынешний — годится' \
+    "$(! node_fits 999 && node_fits 22 && printf 'да')"
+fi
+
+# --- git: заглушка Apple — не git ----------------------------------------------
+
+( command() { printf '/usr/bin/git\n'; }; xcode-select() { return 2; }; git() { return 0; }; git_ready )
+check 'заглушка git без инструментов Apple не считается git' "$([ $? -ne 0 ] && printf 'да')"
+( command() { printf '/usr/bin/git\n'; }; xcode-select() { return 0; }; git() { return 0; }; git_ready )
+check 'git с инструментами Apple годится' "$([ $? -eq 0 ] && printf 'да')"
+( command() { printf '/opt/homebrew/bin/git\n'; }; xcode-select() { return 2; }; git() { return 0; }; git_ready )
+check 'git от Homebrew годится и без инструментов Apple' "$([ $? -eq 0 ] && printf 'да')"
 
 check 'ставит в папку macOS, а не в домашнюю россыпь' \
   "$(grep -q 'Library/Application Support/Rujarvis' "$SCRIPT" && printf 'да')"
@@ -228,7 +292,7 @@ check 'чужие правки уходят в stash, а не под нож' \
 #
 # Замер 26.09.2026: у скрипта, пришедшего по `curl | bash`, stdin уже пуст, и
 # он не может ничего спросить — `read` возвращает неудачу сразу. Значит вопрос
-# от Homebrew, corepack или pnpm молча провалится вместо того, чтобы дойти до
+# от corepack или pnpm молча провалится вместо того, чтобы дойти до
 # человека. Файлом stdin остаётся терминалом, и это проверено тем же замером.
 #
 # Второй выигрыш — ключи. Через конвейер они достаются скрипту только после

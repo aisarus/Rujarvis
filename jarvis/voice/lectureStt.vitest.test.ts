@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { GPU_WHISPER_MODEL, GPU_WHISPER_RUNTIME, LECTURE_MODELS } from './gpuWhisper';
 import { detectGpu, lectureSttStatus } from './lectureStt';
+import { macWhisperBytes } from './macWhisper';
 
 const папки: string[] = [];
 afterEach(() => {
@@ -36,6 +37,7 @@ describe('распознавание лекций в настройках', () =
       missingBytes: GPU_WHISPER_RUNTIME.bytes + GPU_WHISPER_MODEL.bytes + LECTURE_MODELS.byLanguage.he!.bytes,
     });
     expect(await lectureSttStatus(dir, 'ru', 'linux')).toMatchObject({ supported: false, runtime: false });
+    expect((await lectureSttStatus(dir, 'he', 'darwin')).missingBytes).toBe(macWhisperBytes() + GPU_WHISPER_MODEL.bytes + LECTURE_MODELS.byLanguage.he!.bytes);
   });
 
   it('программа и общая модель стоят — лекция расшифровывается; модель для лекций — сверху', async () => {

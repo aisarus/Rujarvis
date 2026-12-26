@@ -98,15 +98,7 @@ const ru = {
   agentInstallPage: 'Открыть claude.ai/code',
   agentSignIn: 'Войти',
   agentSignInHint: 'Откроется окно терминала. Войдите в аккаунт и вернитесь сюда.',
-  /**
-   * На маке окно входа открывается через Apple Events, и macOS сначала
-   * спрашивает, можно ли Rujarvis управлять Терминалом. «Не разрешать» — и окно
-   * не откроется вовсе, а отказ до 27.09.2026 уходил только в лог. Поэтому
-   * подсказка говорит и что нажать, и как войти без этого окна.
-   */
-  agentSignInHintMac:
-    'Откроется Терминал. macOS может спросить, можно ли Rujarvis управлять «Терминалом», — нажмите «Разрешить» (или «ОК»). ' +
-    'Окно не открылось? Откройте Терминал сами (Cmd+Пробел → «Терминал») и введите claude auth login — для Codex: codex login. Потом нажмите «Проверить».',
+  agentSignInHintMac: 'Откроется Терминал. Войдите в аккаунт и вернитесь сюда. Окно не открылось? Нажмите «Войти» ещё раз.',
   codexOptional: 'Codex',
   /**
    * Установка Codex — своей строкой, а не общей с Клодом.
@@ -227,7 +219,6 @@ const ru = {
   lectureSttGeneral: 'Конспект пишется общим распознаванием. Для языка лекций есть модель точнее — её можно поставить.',
   lectureSttMissing: 'Не стоит: лекция только запишется, а конспекта не будет. Когда распознавание встанет, записанное можно отдать кнопкой «Из файла…» на плашке.',
   lectureSttNoNvidia: 'Видеокарты NVIDIA на этом компьютере не видно. Без неё распознавание лекций не проверено и, скорее всего, будет во много раз медленнее самой лекции.',
-  lectureSttMac: 'На маке программа ставится через Homebrew (brew install whisper-cpp).',
   lectureSttUnsupported: 'На этой системе распознавание лекций не ставится: только Windows и мак.',
   lectureSttLanguage: 'Язык лекций: {0}. Модель: {1}.',
   lectureSttInstall: 'Установить',
@@ -376,9 +367,7 @@ const en: UiStrings = {
   agentInstallPage: 'Open claude.ai/code',
   agentSignIn: 'Sign in',
   agentSignInHint: 'A terminal window opens. Sign in there and come back.',
-  agentSignInHintMac:
-    'Terminal opens. macOS may ask whether Rujarvis can control "Terminal" — press "Allow" (or "OK"). ' +
-    'No window? Open Terminal yourself (Cmd+Space → "Terminal") and type claude auth login — for Codex: codex login. Then press "Check".',
+  agentSignInHintMac: 'Terminal opens. Sign in there and come back. No window? Press "Sign in" again.',
   codexOptional: 'Codex',
   codexInstallHint: 'Not installed. Press "Install" — Jarvis installs it itself, it takes a minute or two. A ChatGPT subscription (Plus or higher) is needed.',
   agentInstall: 'Install',
@@ -491,7 +480,6 @@ const en: UiStrings = {
   lectureSttGeneral: 'Notes use the general recognition. There is a more accurate model for the lecture language; you can install it.',
   lectureSttMissing: 'Not installed: the lecture is only recorded, and there will be no notes. Once recognition is installed, give the recording to Jarvis with "From a file…" on the pill.',
   lectureSttNoNvidia: 'No NVIDIA graphics card is visible on this computer. Lecture recognition without one is untested and will most likely be many times slower than the lecture itself.',
-  lectureSttMac: 'On a Mac the program is installed with Homebrew (brew install whisper-cpp).',
   lectureSttUnsupported: 'Lecture recognition cannot be installed on this system: Windows and Mac only.',
   lectureSttLanguage: 'Lecture language: {0}. Model: {1}.',
   lectureSttInstall: 'Install',

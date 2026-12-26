@@ -261,7 +261,6 @@ function lectureSttCard() {
     <p class="hint" style="margin:8px 0 0">${hint}</p>
     <p class="hint" style="margin:6px 0 0">${s.lectureSttLanguage.replace('{0}', escapeHtml(names[st.language] || st.language)).replace('{1}', escapeHtml(st.modelFile))}</p>
     ${st.supported && !ready && st.gpu === 'none' ? `<p class="hint" style="margin:6px 0 0"><b>${s.lectureSttNoNvidia}</b></p>` : ''}
-    ${st.supported && !st.runtime && st.gpu === 'metal' ? `<p class="hint" style="margin:6px 0 0">${s.lectureSttMac}</p>` : ''}
     ${p && p.stage === 'error' ? `<div class="error">${escapeHtml(p.message)}</div>` : ''}
     ${action ? `<div class="row" style="justify-content:flex-start;margin-top:12px">${action}</div>` : ''}
   </div>`);

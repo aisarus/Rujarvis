@@ -22,7 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { buildCodexArgs, codexOwnerChoices, readCodexUserConfig, WORK_DISABLED_FEATURES, type CodexOwnerChoices } from '../backends/codex';
-import { resolveCli } from '../backends/cliProbes';
+import { resolveCli, signInCommand } from '../backends/cliProbes';
 import { cliLaunch } from '../backends/spawnCli';
 import { agentEnv } from '../backends/subscriptionEnv';
 import { tr } from '../locale/language';
@@ -197,7 +197,7 @@ export function signedOutBrains(since = Date.now() - ПОМНИТЬ_МС): Array
 export function signInAdvice(clis: ReadonlyArray<'claude' | 'codex'>, platform: NodeJS.Platform = process.platform): string {
   const где = platform === 'darwin' ? tr('в Терминале', 'in Terminal') : tr('в PowerShell', 'in PowerShell');
   const кто = clis.map((cli) => ИМЯ[cli]).join(tr(' и ', ' and '));
-  const команды = clis.map((cli) => (cli === 'claude' ? 'claude auth login' : 'codex login')).join(tr(', потом ', ', then '));
+  const команды = clis.map((cli) => signInCommand(cli, platform)).join(tr(', потом ', ', then '));
   return clis.length > 1
     ? tr(`${кто} вышли из аккаунта. Войдите заново: ${где} введите ${команды}.`, `${кто} are signed out. Sign in again: ${где} type ${команды}.`)
     : tr(`${кто} вышел из аккаунта. Войдите заново: ${где} введите ${команды}.`, `${кто} is signed out. Sign in again: ${где} type ${команды}.`);

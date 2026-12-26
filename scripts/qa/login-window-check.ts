@@ -18,11 +18,11 @@
  * двух слов, путь такой, и именно на нём ломались прежние попытки.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { сценарийВхода, скриптТерминала, терминалДляВхода } from '../../app/loginTerminal';
+import { сценарийВхода, терминалДляВхода } from '../../app/loginTerminal';
 
 type Итог =
   | { вид: 'прошло'; чем: string }
@@ -134,123 +134,49 @@ async function проверки(): Promise<Array<{ имя: string; итог: И�
     });
   }
 
-  // 4. Скрипт для мака: строка собрана верно.
-  {
-    const скрипт = скриптТерминала('/Users/John Smith/bin/claude', ['auth', 'login']);
-    const естьActivate = скрипт.includes('activate');
-    const естьКоманда = скрипт.includes(`'/Users/John Smith/bin/claude' 'auth' 'login'`);
-    итоги.push({
-      имя: 'скрипт для macOS собран верно',
-      итог:
-        естьActivate && естьКоманда
-          ? { вид: 'прошло', чем: 'activate на месте, команда в одинарных кавычках' }
-          : { вид: 'не прошло', почему: `activate: ${естьActivate}, команда дословно: ${естьКоманда}` },
-    });
-  }
-
-  // 5 и 6. На Маке — два вопроса, а не один.
-  //
-  // Первая версия спрашивала сразу «собрался ли скрипт и отозвался ли Терминал»
-  // и упала в CI: `osascript` не вернулся за 30 секунд и не написал ничего. Так
-  // macOS ведёт себя, когда событие Терминалу посылают без выданного
-  // разрешения: система показывает «разрешить управлять Терминалом?» и ЖДЁТ
-  // щелчка. На раннере щёлкнуть некому. У человека это окно появится, он
-  // нажмёт «Разрешить», и вход пойдёт дальше.
-  //
-  // Поэтому вопросы разведены. «Собирается ли скрипт» — это наша строка, и на
-  // него `osacompile` отвечает твёрдо и без всяких разрешений. «Отозвался ли
-  // Терминал» — про машину, и на раннере честный ответ там «нечем мерить».
+  // 4. Мак: Терминал открывает файл и выполняет команду. Заглушка — скрипт на
+  // Node через `env node`, как Codex, а сам Node лежит там, где Терминал его не
+  // ищет: так стоит конспектор на маке без Homebrew.
   if (process.platform !== 'darwin') {
     итоги.push({
-      имя: 'macOS: AppleScript собирается',
-      итог: { вид: 'нечем мерить', почему: `osacompile есть только на macOS, здесь ${process.platform}` },
-    });
-    итоги.push({
       имя: 'macOS: Терминал выполняет команду входа',
-      итог: { вид: 'нечем мерить', почему: `osascript есть только на macOS, здесь ${process.platform}` },
+      итог: { вид: 'нечем мерить', почему: `Терминал есть только на macOS, здесь ${process.platform}` },
     });
   } else {
-    // Заглушка вместо CLI: настоящий вход поднял бы браузер за человека. Путь —
-    // с пробелом и с апострофом: оба ломают строку оболочки, если кавычки
-    // собраны неверно.
     const корень = mkdtempSync(path.join(os.tmpdir(), 'jarvis-login-mac-'));
+    // Пробел и апостроф ломают строку оболочки, если кавычки собраны неверно.
     const папка = path.join(корень, "dva slova o'brien");
-    mkdirSync(папка, { recursive: true });
+    const bin = path.join(папка, 'bin');
+    mkdirSync(bin, { recursive: true });
     const метка = path.join(папка, 'mark.txt');
-    const заглушка = path.join(папка, 'login-stub.sh');
-    writeFileSync(заглушка, ['#!/bin/sh', `printf 'POZVALI %s' "$*" > "$(dirname "$0")/mark.txt"`, ''].join(NL), {
-      encoding: 'utf8',
-      mode: 0o755,
+    const заглушка = path.join(bin, 'login-stub');
+    writeFileSync(path.join(bin, 'rujarvis-node'), `#!/bin/sh\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
+    writeFileSync(
+      заглушка,
+      ['#!/usr/bin/env rujarvis-node', `require('fs').writeFileSync(${JSON.stringify(метка)}, 'POZVALI ' + process.argv.slice(2).join(' '));`, ''].join(NL),
+      { mode: 0o755 },
+    );
+    const запуск = терминалДляВхода(заглушка, ['auth', 'login'], папка, process.platform, 'Claude Code', `${bin}:${process.env.PATH ?? ''}`);
+    if (запуск.сценарий) {
+      writeFileSync(запуск.сценарий.файл, запуск.сценарий.текст, 'utf8');
+      chmodSync(запуск.сценарий.файл, 0o755);
+    }
+    let беда = '';
+    const дитя = spawn(запуск.file, запуск.args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    дитя.stderr?.on('data', (к: Buffer) => {
+      беда += к.toString('utf8');
     });
-    const запуск = терминалДляВхода(заглушка, ['auth', 'login'], папка, process.platform, 'Claude Code');
-    const скрипт = запуск.args[1] ?? '';
-
-    // 5. Сборка без запуска: osacompile не посылает событий и разрешений не просит.
-    const собранный = path.join(корень, 'vhod.scpt');
-    const сборка = await new Promise<{ код: number | null; ошибка: string }>((resolve) => {
-      let ошибка = '';
-      const дитя = spawn('osacompile', ['-e', скрипт, '-o', собранный], { stdio: ['ignore', 'ignore', 'pipe'] });
-      дитя.stderr?.on('data', (к: Buffer) => {
-        ошибка += к.toString('utf8');
-      });
-      дитя.on('error', (е: Error) => resolve({ код: null, ошибка: е.message }));
-      дитя.on('exit', (код) => resolve({ код, ошибка }));
+    дитя.on('error', (е: Error) => {
+      беда += е.message;
     });
-    итоги.push({
-      имя: 'macOS: AppleScript собирается',
-      итог:
-        сборка.код === 0
-          ? { вид: 'прошло', чем: 'osacompile собрал скрипт входа без ошибок, путь с пробелом и апострофом' }
-          : сборка.код === null
-            ? { вид: 'нечем мерить', почему: `osacompile не запустился: ${сборка.ошибка.slice(0, 160)}` }
-            : { вид: 'не прошло', почему: `скрипт не собирается: ${сборка.ошибка.trim().slice(0, 200)}` },
-    });
-
-    // 6. Настоящий запуск. Висящий osascript гасим сами: первая версия
-    // оставляла его жить после проверки.
-    let ошибка = '';
-    let код: number | null = null;
-    let завис = false;
-    await new Promise<void>((resolve) => {
-      const дитя = spawn(запуск.file, запуск.args, { stdio: ['ignore', 'ignore', 'pipe'] });
-      const таймер = setTimeout(() => {
-        завис = true;
-        дитя.kill();
-        resolve();
-      }, 30_000);
-      дитя.stderr?.on('data', (к: Buffer) => {
-        ошибка += к.toString('utf8');
-      });
-      дитя.on('error', (е: Error) => {
-        ошибка += е.message;
-        clearTimeout(таймер);
-        resolve();
-      });
-      дитя.on('exit', (c) => {
-        код = c;
-        clearTimeout(таймер);
-        resolve();
-      });
-    });
-
-    const дошло = await ждатьФайл(метка, завис ? 1_000 : 20_000);
-    const нетРазрешения = /-1743|not authoriz|Not authorized/u.test(ошибка);
+    const дошло = await ждатьФайл(метка, 40_000);
+    const написано = дошло ? readFileSync(метка, 'utf8') : '';
     итоги.push({
       имя: 'macOS: Терминал выполняет команду входа',
-      итог: дошло
-        ? { вид: 'прошло', чем: `Терминал выполнил: ${readFileSync(метка, 'utf8').trim()}` }
-        : нетРазрешения
-          ? { вид: 'нечем мерить', почему: `нет разрешения на автоматизацию Терминала: ${ошибка.trim().slice(0, 120)}` }
-          : завис && !ошибка.trim()
-            ? {
-                вид: 'нечем мерить',
-                почему:
-                  'osascript ждёт ответа 30 с и молчит — так macOS ждёт щелчка «разрешить управлять Терминалом», а на раннере щёлкнуть некому',
-              }
-            : {
-                вид: 'не прошло',
-                почему: `Терминал не выполнил команду; код ${String(код)}, stderr: ${ошибка.trim().slice(0, 200) || 'пусто'}`,
-              },
+      итог:
+        написано === 'POZVALI auth login'
+          ? { вид: 'прошло', чем: `Терминал выполнил «${написано}», Node нашёлся через PATH Джарвиса` }
+          : { вид: 'не прошло', почему: `заглушка написала «${написано}»; stderr: ${беда.trim().slice(0, 200) || 'пусто'}` },
     });
   }
 

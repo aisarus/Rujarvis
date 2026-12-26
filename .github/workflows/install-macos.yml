@@ -5,7 +5,7 @@
 # «точно всё встанет и будет работать?». Ответить на него может только
 # настоящий прогон `install.sh` на macOS.
 #
-# Поэтому здесь установка идёт целиком: Homebrew, Node, pnpm, исходники,
+# Поэтому здесь установка идёт целиком: git, Node, pnpm, исходники,
 # сборка, модели речи, ярлык `.app`. Без запуска приложения — у раннера нет
 # ни микрофона, ни человека, — но всё, что до него, проверяется по-настоящему.
 name: Install on macOS
@@ -25,7 +25,7 @@ on:
     branches: [main, 'mac/**', 'install/**']
   schedule:
     # Раз в неделю: ломается обычно не наш код, а то, что снаружи —
-    # Homebrew, узлы npm, адреса моделей.
+    # узлы npm, адреса Node, программы распознавания и моделей.
     - cron: '0 6 * * 1'
 
 permissions:
@@ -335,13 +335,9 @@ jobs:
             echo 'Замер не дошёл до итога: судить не по чему.'
             exit 1
           }
-          # Код 2 — «нечем мерить»: у раннера нет разрешения на автоматизацию
-          # Терминала, и это про машину, а не про Джарвиса. Код 1 — провал, в
-          # том числе несобирающийся AppleScript, и его не прощаем.
-          if [ "$code" -eq 2 ]; then
-            echo 'Окно входа: часть нечем мерить — раннер не пускает к Терминалу.'
-            exit 0
-          fi
+          # Код 2 — «нечем мерить»: запуск через cmd есть только на Windows.
+          grep -aq 'прошло .*macOS: Терминал выполняет команду входа' /tmp/login.log || { echo 'Терминал не выполнил команду входа'; exit 1; }
+          if [ "$code" -eq 2 ]; then exit 0; fi
           test "$code" -eq 0 || { echo "Окно входа не работает (код $code)"; exit 1; }
 
       - name: Ставлю Claude Code и Codex — как их ставит человек
@@ -583,7 +579,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel]
+        # macos-15 — самая старая, какая есть у GitHub на чипе Apple.
+        os: [macos-15, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -599,10 +596,50 @@ jobs:
             "refs/heads/${GITHUB_HEAD_REF}" | cut -f1)
           test "$have" = "$want" || { echo 'имя ветки ведёт не к этому коду — поставить ровно его нечем'; exit 1; }
 
-      - name: Установка «только конспекты»
+      - name: 'Голый мак: ни Homebrew, ни Node, ни пароля'
+        # На раннере Homebrew, Node и sudo без пароля есть всегда, и установка
+        # на них ничего не говорит о маке человека. Здесь их нет, а каждый
+        # вызов sudo записывается.
         run: |
-          set -o pipefail
-          bash install.sh --branch "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}" --notes --lecture-language en --codex --no-launch 2>&1 | tee /tmp/install-notes.log
+          bash scripts/qa/clean-mac.sh homebrew
+          mkdir -p /tmp/no-sudo
+          printf '#!/bin/sh\necho "$*" >> /tmp/sudo-asked\nexit 1\n' > /tmp/no-sudo/sudo
+          chmod +x /tmp/no-sudo/sudo
+          echo 'PATH=/tmp/no-sudo:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' >> "$GITHUB_ENV"
+
+      - name: Установка «только конспекты» — с инструментами Apple посреди неё
+        run: |
+          for name in brew node npm pnpm codex; do
+            if command -v "$name"; then echo "мак не голый: есть $name"; exit 1; fi
+          done
+          bash scripts/qa/clean-mac.sh tools
+          if xcode-select -p; then echo 'инструменты Apple не спрятались'; exit 1; fi
+          bash install.sh --branch "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}" --notes --lecture-language en --codex --no-launch > /tmp/install-notes.log 2>&1 < /dev/null &
+          pid=$!
+          sleep 25
+          cat /tmp/install-notes.log
+          kill -0 "$pid" || { echo 'установщик не дождался инструментов Apple'; exit 1; }
+          grep -q 'откроется окно Apple' /tmp/install-notes.log || { echo 'человеку не сказано про окно Apple'; exit 1; }
+          if grep -q 'Получаю исходники' /tmp/install-notes.log; then echo 'пошёл дальше без git'; exit 1; fi
+          bash scripts/qa/clean-mac.sh tools-back
+          code=0; wait "$pid" || code=$?
+          cat /tmp/install-notes.log
+          test "$code" -eq 0 || { echo "установка кончилась кодом $code"; exit 1; }
+          if [ -e /tmp/sudo-asked ]; then echo 'установка просила пароль:'; cat /tmp/sudo-asked; exit 1; fi
+
+      - name: 'Запуск из Finder: ярлык находит Node и Codex'
+        run: |
+          launcher="$HOME/Applications/Rujarvis.app/Contents/MacOS/Rujarvis"
+          grep -v '^exec ' "$launcher" > "$RUNNER_TEMP/launcher-path.sh"
+          env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash -c "
+            set -e
+            . '$RUNNER_TEMP/launcher-path.sh'
+            command -v node
+            node --version
+            codex --version
+          " || { echo 'Ярлык не дал приложению Node или Codex'; exit 1; }
+          # Дальше проверки зовут pnpm и node, как их нашёл бы ярлык.
+          echo "$HOME/Library/Application Support/Rujarvis/node/bin" >> "$GITHUB_PATH"
 
       - name: Поставилось только нужное
         run: |
@@ -616,8 +653,7 @@ jobs:
           fi
           if grep -q 'Кладу запасной браузер' /tmp/install-notes.log; then echo 'конспектору скачивался запасной браузер'; exit 1; fi
           echo "=== распознавание лекций ==="
-          # Homebrew живёт в /opt/homebrew на Apple Silicon и в /usr/local на Intel.
-          test -x /opt/homebrew/bin/whisper-server || test -x /usr/local/bin/whisper-server || { echo 'whisper-server не поставился'; exit 1; }
+          test -x "$ROOT/models/whisper-gpu/runtime/bin/whisper-server" || { echo 'whisper-server не поставился'; exit 1; }
           ls -la "$ROOT/models/whisper-gpu"
           test "$(find "$ROOT/models/whisper-gpu" -name '*.bin' | wc -l)" -ge 2 || { echo 'нет общей модели или модели для лекций'; exit 1; }
           grep -q 'Конспект' "$HOME/Applications/Rujarvis.app/Contents/Info.plist" || { echo 'в Info.plist объяснение микрофона не для конспектора'; exit 1; }
@@ -682,6 +718,22 @@ jobs:
           grep -a 'Всего' /tmp/notes-onboarding.log || { echo 'Проверка мастера не дошла до итога: судить не по чему.'; exit 1; }
           test "$code" -eq 0 || { echo "Мастер конспектора не проходится (код $code)"; exit 1; }
 
+      - name: 'Окно входа: Терминал открывается и находит Node'
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          cd "$HOME/Library/Application Support/Rujarvis/src"
+          pnpm jarvis:login-check 2>&1 | tee /tmp/login.log || true
+          grep -aq 'прошло .*macOS: Терминал выполняет команду входа' /tmp/login.log || { echo 'Терминал не выполнил команду входа'; exit 1; }
+
+      - name: 'Всё поставленное рассчитано на macOS 14 или старше'
+        # Маков с macOS 14 у GitHub нет — читаем требования самих программ.
+        # После мастера: к этому шагу стоит и Claude Code, и Codex.
+        if: ${{ !cancelled() }}
+        run: |
+          cd "$HOME/Library/Application Support/Rujarvis/src"
+          pnpm jarvis:minos-check -- 14.0
+
       - name: 'Звук компьютера (Zoom): петля на macOS 14.2+'
         if: ${{ !cancelled() }}
         # Разрешения «Запись системного звука» на раннере дать некому, поэтому
@@ -717,3 +769,49 @@ jobs:
         run: |
           tail -60 /tmp/install-notes.log || true
           tail -120 "$HOME/Library/Application Support/Rujarvis/logs/jarvis.log" || true
+
+  dead-net:
+    # Интернет пропадает на каждом большом скачивании, окно закрывают посреди
+    # сборки — а потом та же команда доводит установку до конца.
+    name: пропал интернет
+    runs-on: macos-latest
+    timeout-minutes: 90
+    if: github.event_name != 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Голый мак
+        run: |
+          bash scripts/qa/clean-mac.sh homebrew
+          echo 'PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' >> "$GITHUB_ENV"
+      - name: Обрывы и повторные запуски
+        run: bash scripts/qa/install-dead-net.sh "$GITHUB_REF_NAME"
+
+  homebrew:
+    # У кого Homebrew с Node и whisper.cpp уже стоит, тот продолжает на них.
+    name: мак с Homebrew
+    runs-on: macos-latest
+    timeout-minutes: 60
+    if: github.event_name != 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Homebrew с распознаванием и Node
+        run: |
+          brew install node whisper.cpp
+          test -x /opt/homebrew/bin/whisper-server
+      - name: Установка и обновление
+        run: |
+          set -o pipefail
+          ROOT="$HOME/Library/Application Support/Rujarvis"
+          for run in установка обновление; do
+            echo "=== $run"
+            bash install.sh --branch "$GITHUB_REF_NAME" --notes --lecture-language en --no-launch 2>&1 | tee /tmp/install-brew.log | tail -25
+            grep -q 'Готово\.' /tmp/install-brew.log || { echo "$run не сказала «Готово»"; exit 1; }
+            test ! -e "$ROOT/node/bin/node" || { echo 'поставлен второй Node'; exit 1; }
+            test ! -e "$ROOT/models/whisper-gpu/runtime" || { echo 'поставлено второе распознавание'; exit 1; }
+          done
+      - name: Конспект с подставного микрофона
+        run: |
+          set -o pipefail
+          cd "$HOME/Library/Application Support/Rujarvis/src"
+          curl -fsSL -o "$RUNNER_TEMP/jfk.wav" https://github.com/ggml-org/whisper.cpp/raw/master/samples/jfk.wav
+          pnpm jarvis:notes-check -- --file="$RUNNER_TEMP/jfk.wav" --expect=country --language=en 2>&1 | tail -20

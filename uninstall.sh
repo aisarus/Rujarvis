@@ -139,7 +139,7 @@ main() {
   for name in 'Джарвис' 'Jarvis'; do
     if [ -d "$HOME/Desktop/$name" ]; then note "$HOME/Desktop/$name — ваши результаты"; fi
   done
-  note 'Claude Code и Codex и вход в них — это отдельные программы'
+  note 'Вход в Claude Code и Codex; сами они — если стояли не в папке Джарвиса'
   printf '\n'
 }
 

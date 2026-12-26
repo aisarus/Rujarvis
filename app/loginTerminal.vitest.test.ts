@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { сценарийВхода, скриптТерминала, терминалДляВхода } from './loginTerminal';
+import { сценарийВхода, сценарийТерминала, терминалДляВхода } from './loginTerminal';
 
 /**
  * Вход в аккаунт — единственный шаг онбординга, который обойти нельзя.
@@ -80,43 +80,27 @@ describe('сценарийВхода', () => {
 describe('терминалДляВхода на macOS', () => {
   const путь = '/Users/tester/.local/bin/claude';
 
-  it('зовёт osascript и выводит Терминал вперёд', () => {
+  it('открывает файл в Терминале: разрешения управлять им не нужно', () => {
     const запуск = терминалДляВхода(путь, ['auth', 'login'], '/tmp', 'darwin');
+    expect(запуск.file).toBe('open');
+    expect(запуск.args).toEqual(['-a', 'Terminal', '/tmp/vhod-claude.command']);
+    expect(запуск.сценарий?.файл).toBe('/tmp/vhod-claude.command');
+  });
 
-    expect(запуск.file).toBe('osascript');
-    // Без activate окно открывается ПОЗАДИ, а человеку в него надо вводить код.
-    expect(запуск.args[1]).toContain('activate');
-    expect(запуск.args[1]).toContain('do script');
-    // Файл сценария на маке не нужен: оболочка получает строку как есть.
-    expect(запуск.сценарий).toBeUndefined();
+  it('у каждого CLI свой файл: второй вход не переписывает первый', () => {
+    const файл = (cli: string) => терминалДляВхода(cli, ['login'], '/tmp', 'darwin').сценарий?.файл;
+    expect(файл('/n/bin/codex')).not.toBe(файл('/n/bin/claude'));
+  });
+
+  it('Codex из папки Джарвиса находит Node: PATH — от Джарвиса', () => {
+    const запуск = терминалДляВхода('/J/node/bin/codex', ['login'], '/tmp', 'darwin', 'Codex', '/J/node/bin:/usr/bin');
+    expect(запуск.сценарий?.текст).toContain(`export PATH='/J/node/bin:/usr/bin':"$PATH"`);
   });
 
   it('берёт части в одинарные кавычки, а свои удваивает по правилу оболочки', () => {
-    const скрипт = скриптТерминала("/Users/o'brien/bin/claude", ['auth', 'login']);
-
     // Апостроф в имени человека — не редкость, и он закрыл бы строку оболочки.
-    expect(скрипт).toContain("'/Users/o'");
-    expect(скрипт).toContain('auth');
-    expect(скрипт).toContain('login');
-  });
-
-  it('экранирует обратную косую ПЕРЕД кавычкой, а не после', () => {
-    // Порядок здесь не вкусовщина. Сначала `"` → `\\"`, потом эта новая косая
-    // удвоилась бы в `\\\\"` — и кавычка снова закрыла бы строку AppleScript.
-    const скрипт = скриптТерминала('/Users/t/па"ть\\bin/claude', ['login']);
-    const косая = String.fromCharCode(92);
-
-    expect(скрипт).toContain(косая + '"');
-    // И ни одной ГОЛОЙ кавычки внутри самой команды: строка не должна
-    // закрыться раньше конца. Без регулярок: в unicode-режиме `\\"` в образце —
-    // недопустимый escape.
-    const внутри = /do script "(.*)"/u.exec(скрипт)?.[1] ?? '';
-    const безЭкранов = внутри.split(косая + косая).join('').split(косая + '"').join('');
-    expect(безЭкранов.includes('"')).toBe(false);
-  });
-
-  it('путь без странностей проходит дословно', () => {
-    expect(скриптТерминала(путь, ['auth', 'login'])).toContain(`'${путь}' 'auth' 'login'`);
+    const текст = сценарийТерминала("/Users/o'brien/bin/claude", ['auth', 'login']);
+    expect(текст).toContain(`exec '/Users/o'\\''brien/bin/claude' 'auth' 'login'`);
   });
 });
 
@@ -134,20 +118,13 @@ describe('терминалДляВхода на остальном', () => {
  */
 describe('окно входа называет агента', () => {
   it('мак: заголовок окна и строка перед командой — свой агент у каждой кнопки', () => {
-    const codex = скриптТерминала('/opt/homebrew/bin/codex', ['login'], 'Codex');
-    const claude = скриптТерминала('/Users/t/.local/bin/claude', ['auth', 'login'], 'Claude Code');
-    expect(codex).toContain('set custom title of t to "Вход в Codex"');
-    expect(codex).toContain("'/opt/homebrew/bin/codex' 'login'");
+    const codex = сценарийТерминала('/opt/homebrew/bin/codex', ['login'], 'Codex');
+    const claude = сценарийТерминала('/Users/t/.local/bin/claude', ['auth', 'login'], 'Claude Code');
+    expect(codex).toContain("'Вход в Codex'");
+    expect(codex).toContain("exec '/opt/homebrew/bin/codex' 'login'");
     expect(codex).not.toContain('claude');
-    expect(claude).toContain('set custom title of t to "Вход в Claude Code"');
-    expect(claude).toContain("'/Users/t/.local/bin/claude' 'auth' 'login'");
-  });
-
-  it('мак: вне кавычек — только латиница, иначе AppleScript не соберётся', () => {
-    const скрипт = скриптТерминала('/opt/homebrew/bin/codex', ['login'], 'Codex');
-    // Строки AppleScript вырезаются вместе с экранированными кавычками внутри.
-    const внеКавычек = скрипт.replace(/"(?:[^"\\]|\\.)*"/gu, '');
-    expect(внеКавычек).not.toMatch(/[А-Яа-яЁё]/u);
+    expect(claude).toContain("'Вход в Claude Code'");
+    expect(claude).toContain("exec '/Users/t/.local/bin/claude' 'auth' 'login'");
   });
 
   it('Windows: заголовок и строка — латиницей, команда прежняя', () => {
@@ -161,7 +138,7 @@ describe('окно входа называет агента', () => {
   });
 
   it('без имени агента — как прежде, без подписи', () => {
-    expect(скриптТерминала('/bin/x', ['login'])).not.toContain('custom title');
+    expect(сценарийТерминала('/bin/x', ['login'])).not.toContain('echo');
     expect(сценарийВхода('C:/x.cmd', ['login'])).not.toContain('title');
   });
 });

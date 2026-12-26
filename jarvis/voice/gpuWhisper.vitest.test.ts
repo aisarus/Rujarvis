@@ -38,8 +38,7 @@ const отвечает = async (endpoint: string): Promise<boolean> => {
 };
 
 describe('установленное распознавание на видеокарте', () => {
-  // Раскладка Windows: на маке сервер ставит Homebrew, и папка runtime не смотрится
-  // вовсе. Платформа — явно, иначе на маке CI тест искал бы Homebrew.
+  // Раскладка Windows; платформа — явно, иначе на маке CI тест искал бы маковскую.
   it('находит сервер во вложенной папке архива и модель нужного размера', async () => {
     const dir = await временная();
     await mkdir(path.join(dir, 'runtime', 'Release'), { recursive: true });
@@ -55,6 +54,20 @@ describe('установленное распознавание на видео�
       server: path.join(dir, 'runtime', 'Release', 'whisper-server.exe'),
       model: path.join(dir, модель.file),
     });
+  });
+
+  it('мак: свой сервер раньше оставшегося от Homebrew; Homebrew — если своего нет', async () => {
+    const dir = await временная();
+    const brew = path.join(dir, 'brew');
+    const модель = { file: 'm.bin', bytes: 1 };
+    await writeFile(path.join(dir, модель.file), '1');
+    expect(await findGpuWhisper(dir, модель, 'darwin', [brew])).toBeNull();
+    await mkdir(brew);
+    await writeFile(path.join(brew, 'whisper-server'), '');
+    expect((await findGpuWhisper(dir, модель, 'darwin', [brew]))?.server).toBe(path.join(brew, 'whisper-server'));
+    await mkdir(path.join(dir, 'runtime', 'bin'), { recursive: true });
+    await writeFile(path.join(dir, 'runtime', 'bin', 'whisper-server'), '');
+    expect((await findGpuWhisper(dir, модель, 'darwin', [brew]))?.server).toBe(path.join(dir, 'runtime', 'bin', 'whisper-server'));
   });
 
   it('потоки: на видеокарте четыре, мак на Intel — по физическому ядру, не больше восьми', () => {

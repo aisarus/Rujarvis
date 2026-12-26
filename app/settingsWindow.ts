@@ -7,7 +7,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
@@ -413,10 +413,8 @@ function registerHandlers(): void {
  * поломка была ровно в кавычках, и увидеть её можно было только на живой
  * машине.
  *
- * Отказ больше не глотается. Раньше стояло `stdio: 'ignore'` и ничего сверх, и
- * на маке без разрешения на автоматизацию Терминала вход просто НЕ ПРОИСХОДИЛ
- * молча: окно не открывалось, ошибка уходила в никуда, а человек оставался на
- * шаге, который обойти нельзя.
+ * Отказ не глотается, а уходит в журнал: шаг обойти нельзя, и молча не
+ * открывшееся окно оставило бы человека ни с чем.
  */
 function openTerminal(command: string, args: string[], папка: string, агент: string): boolean {
   const запуск = терминалДляВхода(command, args, папка, process.platform, агент);
@@ -424,11 +422,10 @@ function openTerminal(command: string, args: string[], папка: string, аг�
     if (запуск.сценарий) {
       mkdirSync(path.dirname(запуск.сценарий.файл), { recursive: true });
       writeFileSync(запуск.сценарий.файл, запуск.сценарий.текст, 'utf8');
+      if (process.platform === 'darwin') chmodSync(запуск.сценарий.файл, 0o755);
     }
     const дитя = spawn(запуск.file, запуск.args, {
       detached: true,
-      // stderr читаем: на маке именно туда приезжает «not authorized to send
-      // Apple events», и это единственный след отказа.
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: false,
     });

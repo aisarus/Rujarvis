@@ -22,6 +22,7 @@ import {
   installLectureModel,
   lectureModelFor,
 } from './gpuWhisper';
+import { macWhisperBytes } from './macWhisper';
 
 export type GpuKind = 'nvidia' | 'none' | 'metal' | 'unknown';
 
@@ -34,7 +35,7 @@ export interface LectureSttStatus {
   model: boolean;
   /** Её файл — для подписи. */
   modelFile: string;
-  /** Сколько скачать, чтобы встало всё; на маке программу ставит Homebrew, её размер не известен. */
+  /** Сколько скачать, чтобы встало всё. */
   missingBytes: number;
   gpu: GpuKind;
 }
@@ -63,7 +64,7 @@ export async function lectureSttStatus(dir: string, language: string, platform: 
   // при неполной установке считаем и её: лучше назвать с запасом, чем меньше.
   const общая = existsSync(path.join(dir, GPU_WHISPER_MODEL.file)) && statSync(path.join(dir, GPU_WHISPER_MODEL.file)).size === GPU_WHISPER_MODEL.bytes;
   const missingBytes =
-    (runtime ? 0 : (platform === 'win32' ? GPU_WHISPER_RUNTIME.bytes : 0) + (общая ? 0 : GPU_WHISPER_MODEL.bytes)) + (model ? 0 : source.bytes);
+    (runtime ? 0 : (platform === 'darwin' ? macWhisperBytes() : GPU_WHISPER_RUNTIME.bytes) + (общая ? 0 : GPU_WHISPER_MODEL.bytes)) + (model ? 0 : source.bytes);
   return { supported, runtime, model, modelFile: source.file, missingBytes, gpu: detectGpu(platform) };
 }
 

@@ -54,6 +54,7 @@
     "jarvis:notes-onboarding-check": "node build.mjs && electron dist/qa/notes-onboarding-check.cjs",
     "jarvis:roundtrip": "tsx scripts/voice-roundtrip.ts",
     "jarvis:mac-check": "tsx scripts/probe-darwin-driver.ts",
+    "jarvis:minos-check": "tsx scripts/qa/mac-minos-check.ts",
     "jarvis:health": "node scripts/health.mjs",
     "jarvis:icons": "node scripts/make-icons.mjs",
     "jarvis:window-check": "node build.mjs && electron dist/qa/window-check.cjs",

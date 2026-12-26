@@ -22,10 +22,9 @@
  * ## Windows и мак
  *
  * На Windows — готовая сборка whisper.cpp с CUDA (видеокарта NVIDIA). На маке
- * whisper.cpp считает на видеокарте через Metal, и ставится он Homebrew
- * (`brew install whisper-cpp`), который установка Джарвиса на маке и так
- * использует. Сервер, его протокол и модель одни и те же — отличается только
- * способ поставить программу. Без установки мост остаётся на процессоре.
+ * — готовая сборка с Metal (`macWhisper.ts`). Сервер, его протокол и модель
+ * одни и те же — отличается только способ поставить программу. Без установки
+ * мост остаётся на процессоре.
  */
 
 import { execFile, spawn } from 'node:child_process';
@@ -36,6 +35,7 @@ import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import { installMacWhisper, macServerPath } from './macWhisper';
 import { downloadFile, type ModelInstallProgress } from './modelArchive';
 
 /**
@@ -63,12 +63,12 @@ export const GPU_WHISPER_MODEL = {
 
 const SERVER_EXE = 'whisper-server.exe';
 
-/** Куда Homebrew кладёт программы: Apple Silicon и Intel. */
+/** whisper.cpp, поставленный через Homebrew: Apple Silicon и Intel. */
 const BREW_BIN = ['/opt/homebrew/bin', '/usr/local/bin'];
 
-async function серверHomebrew(): Promise<string | null> {
-  for (const папка of BREW_BIN) {
-    const путь = path.join(папка, 'whisper-server');
+/** Свой сервер, а без него — от Homebrew: он остался от прежних установок. */
+async function серверМака(dir: string, brew: readonly string[]): Promise<string | null> {
+  for (const путь of [macServerPath(path.join(dir, 'runtime')), ...brew.map((папка) => path.join(папка, 'whisper-server'))]) {
     if ((await размер(путь)) >= 0) return путь;
   }
   return null;
@@ -132,8 +132,9 @@ export async function findGpuWhisper(
   dir: string,
   model: { file: string; bytes: number } = GPU_WHISPER_MODEL,
   platform: NodeJS.Platform = process.platform,
+  brew: readonly string[] = BREW_BIN,
 ): Promise<GpuWhisperFiles | null> {
-  const server = platform === 'darwin' ? await серверHomebrew() : await найтиСервер(path.join(dir, 'runtime'));
+  const server = platform === 'darwin' ? await серверМака(dir, brew) : await найтиСервер(path.join(dir, 'runtime'));
   const модель = path.join(dir, model.file);
   if (!server || (await размер(модель)) !== model.bytes) return null;
   return { server, model: модель };
@@ -146,7 +147,7 @@ export async function sha256(файл: string): Promise<string> {
 }
 
 /** Скачанное — то самое, а не подменённое или битое. Не то — стираем, чтобы не докачивать к порче. */
-async function сверитьСумму(файл: string, ждём: string, что: string): Promise<void> {
+export async function сверитьСумму(файл: string, ждём: string, что: string): Promise<void> {
   const есть = await sha256(файл);
   if (есть !== ждём) {
     await rm(файл, { force: true });
@@ -155,13 +156,12 @@ async function сверитьСумму(файл: string, ждём: string, чт
 }
 
 /**
- * Распаковать zip встроенным tar Windows.
- *
- * Именно System32: в PATH рядом часто стоит tar из Git, а он zip не
- * понимает. Встроенный — bsdtar, он есть в Windows 10 с 2018 года.
+ * Распаковать zip встроенным tar системы: в Windows (System32, с 2018 года) и
+ * в macOS это bsdtar. Полный путь — потому что в PATH рядом часто стоит GNU
+ * tar, а он zip не понимает.
  */
-async function распаковатьZip(zip: string, куда: string): Promise<void> {
-  const tar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+export async function распаковатьZip(zip: string, куда: string): Promise<void> {
+  const tar = process.platform === 'darwin' ? '/usr/bin/tar' : path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
   await promisify(execFile)(tar, ['-xf', zip, '-C', куда], { windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
 }
 
@@ -179,18 +179,14 @@ export async function installGpuWhisper(options: InstallGpuWhisperOptions): Prom
   const { dir } = options;
   await mkdir(dir, { recursive: true });
 
-  if (process.platform === 'darwin' && !(await серверHomebrew())) {
-    const brew = BREW_BIN.map((папка) => path.join(папка, 'brew'));
-    let поставлено = false;
-    for (const команда of brew) {
-      if ((await размер(команда)) < 0) continue;
-      options.onProgress?.('программа', { stage: 'downloading', message: 'brew install whisper-cpp' });
-      await promisify(execFile)(команда, ['install', 'whisper-cpp'], { maxBuffer: 64 * 1024 * 1024 });
-      поставлено = true;
-      break;
-    }
-    if (!поставлено) throw new Error('нет Homebrew: whisper.cpp на маке ставится командой brew install whisper-cpp');
-    if (!(await серверHomebrew())) throw new Error('brew поставил whisper-cpp, но whisper-server не нашёлся');
+  if (process.platform === 'darwin' && !(await серверМака(dir, BREW_BIN))) {
+    await installMacWhisper({
+      dir,
+      onProgress: (p) => options.onProgress?.('программа', p),
+      fetchImpl: options.fetchImpl,
+      unzip: распаковатьZip,
+      verify: сверитьСумму,
+    });
   }
 
   const runtime = path.join(dir, 'runtime');
@@ -235,7 +231,7 @@ export async function installGpuWhisper(options: InstallGpuWhisperOptions): Prom
   }
 
   const files = await findGpuWhisper(dir);
-  if (!files) throw new Error(`после установки не нашёл ${SERVER_EXE} или модель в ${dir}`);
+  if (!files) throw new Error(`после установки не нашёл whisper-server или модель в ${dir}`);
   return files;
 }
 
@@ -257,8 +253,7 @@ export function serverArgs(files: GpuWhisperFiles, port: number, machine: { plat
  * Сколько потоков дать распознаванию.
  *
  * С видеокартой (CUDA, Metal) считает она, и четырёх потоков хватает. Мак на
- * Intel считает процессором: Homebrew ставит whisper.cpp без Metal для
- * видеокарт AMD, и на четырёх потоках виртуальный Intel раннера распознавал
+ * Intel считает процессором: его сборка whisper.cpp — без Metal, и на четырёх потоках виртуальный Intel раннера распознавал
  * минуту речи за полторы (замер 26.10.2026). Там — по физическому ядру на
  * поток (у MacBook Pro 2019 их шесть или восемь), но не больше восьми: дальше
  * ядра делят память и только мешают друг другу.
@@ -431,16 +426,11 @@ export async function otherLectureModels(dir: string, language: string): Promise
   return out;
 }
 
-/** Где взять whisper-quantize: рядом с сервером на Windows, от Homebrew на маке. */
+/** Где взять whisper-quantize: он лежит рядом с сервером. */
 async function найтиQuantize(files: GpuWhisperFiles): Promise<string | null> {
   const имя = process.platform === 'win32' ? 'whisper-quantize.exe' : 'whisper-quantize';
   const рядом = path.join(path.dirname(files.server), имя);
-  if ((await размер(рядом)) >= 0) return рядом;
-  for (const папка of BREW_BIN) {
-    const путь = path.join(папка, 'whisper-quantize');
-    if ((await размер(путь)) >= 0) return путь;
-  }
-  return null;
+  return (await размер(рядом)) >= 0 ? рядом : null;
 }
 
 /**

@@ -5,7 +5,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/aisarus/Rujarvis/main/install.sh | bash
 #
 # Правило то же, что и у install.ps1: скрипт ставит сам, а не советует. Что бы
-# у человека ни стояло — нет Homebrew, старый Node, чужая версия pnpm — он
+# у человека ни стояло — голый мак, старый Node, чужая версия pnpm — он
 # доводит дело до конца и останавливается только тогда, когда сделать
 # действительно нечего.
 #
@@ -30,6 +30,11 @@ INSTALL_ROOT="$HOME/Library/Application Support/Rujarvis"
 SOURCE_DIR="$INSTALL_ROOT/src"
 APP_DIR="$HOME/Applications/Rujarvis.app"
 AGENT_PLIST="$HOME/Library/LaunchAgents/com.rujarvis.app.plist"
+
+# Node с nodejs.org — тем, у кого подходящего нет. Рассчитан на macOS 13.5+.
+NODE_VERSION="24.24.0"
+NODE_SHA256_ARM64="a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"
+NODE_SHA256_X64="584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272"
 
 LANGUAGE="ru"
 BRANCH=""
@@ -60,6 +65,154 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 # Мажор версии: из «v22.22.1», «22.22.1» и «9.15.9» одинаково получаем число.
 major_of() { printf '%s' "${1#v}" | cut -d. -f1; }
+
+# --- сеть --------------------------------------------------------------------
+
+AGAIN='Проверьте интернет и запустите ту же команду ещё раз: установка продолжится, скачанное не пропадёт.'
+
+online() { curl -fsI --connect-timeout 10 --max-time 20 -o /dev/null https://github.com 2>/dev/null; }
+
+# Шаг сорвался: отличить пропавший интернет от настоящей поломки.
+die_step() {
+  if online; then die "Не удалось выполнить: $1"; fi
+  die "Пропал интернет, установка остановилась на шаге: $1.
+$AGAIN"
+}
+
+# Скачать файл с докачкой. Замершая связь — тоже обрыв: полминуты без данных, и
+# попытка начинается заново с того же места.
+fetch() {
+  local url="$1" to="$2" try code
+  for try in 1 2 3 4 5; do
+    code=0
+    curl -fL --progress-bar --connect-timeout 20 --speed-limit 1024 --speed-time 30 \
+      -C - -o "$to" "$url" </dev/null || code=$?
+    [ "$code" -eq 0 ] && return 0
+    # Сервер не продолжил с этого места: лежит не тот файл или уже целый.
+    case "$code" in 22|33|36) rm -f "$to" ;; esac
+    if [ "$try" -lt 5 ]; then
+      note "Связь оборвалась, продолжаю (попытка $((try + 1)) из 5)…"
+      sleep "${FETCH_PAUSE:-$((try * 2))}"
+    fi
+  done
+  return 1
+}
+
+sha256_of() { shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1; }
+
+# Файл с известной суммой. Не сошлась — лежал чужой или битый кусок: один раз
+# качаем заново с нуля.
+fetch_checked() {
+  local url="$1" to="$2" sum="$3" round
+  for round in 1 2; do
+    if [ -f "$to" ] && [ "$(sha256_of "$to")" = "$sum" ]; then return 0; fi
+    fetch "$url" "$to" || return 1
+    if [ "$(sha256_of "$to")" = "$sum" ]; then return 0; fi
+    rm -f "$to"
+  done
+  return 1
+}
+
+# --- git ---------------------------------------------------------------------
+
+# /usr/bin/git на чистом маке — заглушка: он есть, но любой вызов только
+# открывает окно «Установить инструменты разработчика».
+git_ready() {
+  local where
+  where="$(command -v git)" || return 1
+  if [ "$where" = /usr/bin/git ]; then xcode-select -p >/dev/null 2>&1 || return 1; fi
+  git --version >/dev/null 2>&1
+}
+
+apple_window_open() { pgrep -f 'Install Command Line Developer Tools' >/dev/null 2>&1; }
+
+ensure_git() {
+  local waited=0 seen=0 closed=0 limit="${GIT_WAIT_SECONDS:-5400}"
+  git_ready && return 0
+  # Инструменты стоят, а git отказывается: окно Apple не поможет, причину назовёт он сам.
+  if xcode-select -p >/dev/null 2>&1; then die "git не запускается: $(git --version 2>&1 | head -3)"; fi
+  warn 'Нужны инструменты разработчика Apple — в них git. Сейчас откроется окно Apple.'
+  warn 'Нажмите в нём «Установить» и примите условия. Это 5–20 минут; я подожду и продолжу сам.'
+  xcode-select --install >/dev/null 2>&1 || true
+  while ! git_ready; do
+    if [ "$waited" -ge "$limit" ]; then
+      die 'Инструменты разработчика Apple так и не встали. Поставьте их командой «xcode-select --install» и запустите установку снова.'
+    fi
+    # Окно было и пропало, а git не появился — человек его закрыл.
+    if apple_window_open; then seen=1; closed=0; elif [ "$seen" = 1 ]; then closed=$((closed + 5)); fi
+    if [ "$closed" -ge 60 ]; then
+      die 'Окно Apple закрылось, а инструменты разработчика не поставились. Запустите ту же команду ещё раз и нажмите в окне «Установить».'
+    fi
+    sleep 5
+    waited=$((waited + 5))
+    if [ $((waited % 60)) -eq 0 ]; then note "Жду, пока Apple поставит инструменты разработчика ($((waited / 60)) мин)…"; fi
+  done
+}
+
+# --- Node --------------------------------------------------------------------
+
+# Годится ли node из PATH: мажор не ниже нужного и zstd — им сжато распознавание
+# лекций, а в Node 22 он появился не с первой версии.
+node_fits() {
+  have node && have npm || return 1
+  node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= Number(process.argv[1]) && typeof require("zlib").zstdDecompressSync === "function" ? 0 : 1)' "$1" >/dev/null 2>&1
+}
+
+# Чип, а не ответ `uname -m`: Терминал под Rosetta называет себя Intel.
+mac_arch() {
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = "1" ]; then printf 'arm64'; else printf 'x64'; fi
+}
+
+# Положить распакованный Node в папку, где уже могут лежать поставленные через
+# npm Claude Code и Codex: их не трогаем. bin/node — последним: пока его нет,
+# установка не считается законченной, и повторный запуск начнёт её заново.
+place_node() {
+  local from="$1" to="$2" part
+  mkdir -p "$to/bin" "$to/lib/node_modules"
+  rm -f "$to/bin/node"
+  for part in npm corepack; do
+    [ -d "$from/lib/node_modules/$part" ] || continue
+    rm -rf "$to/lib/node_modules/$part"
+    mv "$from/lib/node_modules/$part" "$to/lib/node_modules/$part"
+  done
+  for part in npm npx corepack; do
+    if [ -L "$from/bin/$part" ] || [ -e "$from/bin/$part" ]; then mv -f "$from/bin/$part" "$to/bin/$part"; fi
+  done
+  if [ -d "$from/include" ]; then rm -rf "$to/include"; mv "$from/include" "$to/include"; fi
+  mv -f "$from/bin/node" "$to/bin/node"
+}
+
+install_node() {
+  local arch sum name aside
+  arch="$(mac_arch)"
+  if [ "$arch" = arm64 ]; then sum="$NODE_SHA256_ARM64"; else sum="$NODE_SHA256_X64"; fi
+  name="node-v$NODE_VERSION-darwin-$arch"
+  aside="$INSTALL_ROOT/node.unpacking"
+  note "Скачиваю Node.js $NODE_VERSION с nodejs.org (около 50 МБ) в папку Джарвиса."
+  mkdir -p "$INSTALL_ROOT"
+  if ! fetch_checked "https://nodejs.org/dist/v$NODE_VERSION/$name.tar.gz" "$INSTALL_ROOT/$name.tar.gz.partial" "$sum"; then
+    die "Не удалось скачать Node.js с nodejs.org. $AGAIN"
+  fi
+  rm -rf "$aside"
+  mkdir -p "$aside"
+  tar -xzf "$INSTALL_ROOT/$name.tar.gz.partial" -C "$aside" || die 'Не распаковался Node.js. Хватает ли места на диске?'
+  "$aside/$name/bin/node" --version >/dev/null 2>&1 \
+    || die "Node.js $NODE_VERSION не запускается на этой macOS ($(sw_vers -productVersion 2>/dev/null || true)). Нужна macOS 13.5 или новее."
+  place_node "$aside/$name" "$INSTALL_ROOT/node"
+  rm -rf "$aside" "$INSTALL_ROOT/$name.tar.gz.partial"
+}
+
+# Свой Node человека, если годится; иначе — из папки Джарвиса, а нет и там — скачать.
+ensure_node() {
+  node_fits "$1" && return 0
+  PATH="$INSTALL_ROOT/node/bin:$PATH"
+  export PATH
+  hash -r
+  node_fits "$1" && return 0
+  install_node
+  hash -r
+  node_fits "$1"
+}
 
 usage() {
   cat <<'HELP'
@@ -235,15 +388,10 @@ fi
 
 [ "$(uname -s)" = "Darwin" ] || die "Этот установщик для macOS. Для Windows возьмите install.ps1."
 
-# --- Homebrew ----------------------------------------------------------------
-#
-# На macOS нет своего менеджера пакетов, а Node и git откуда-то взять надо.
-# Homebrew — то, чем это делают все, и он ставится в папку пользователя на
-# Apple Silicon. Если его нет, ставим: человек просил одну команду.
-
+# Homebrew установщику не нужен: на macOS старше 15 и на Intel он не ставит
+# готовое, а часами собирает из исходников. Но если он у человека есть, его git
+# и Node годятся — а в PATH он бывает не всегда.
 brew_shellenv() {
-  # brew не в PATH сразу после установки: на Apple Silicon он живёт в
-  # /opt/homebrew, которого в PATH по умолчанию нет вовсе.
   for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
     if [ -x "$candidate" ]; then
       eval "$("$candidate" shellenv)"
@@ -253,53 +401,18 @@ brew_shellenv() {
   return 1
 }
 
-ensure_brew() {
-  have brew && return 0
-  brew_shellenv && have brew && return 0
-
-  note 'Homebrew не найден — ставлю.'
-  # NONINTERACTIVE=1 убирает «нажмите Enter», но пароль sudo Homebrew всё
-  # равно спросит сам: он создаёт папки вне домашней. Это его разговор с
-  # человеком, не наш.
-  NONINTERACTIVE=1 /bin/bash -c \
-    "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || true
-
-  brew_shellenv || true
-  have brew
-}
-
 # --- зависимости -------------------------------------------------------------
 
 step 'Проверяю зависимости'
 
-if have brew || brew_shellenv; then :; fi
+have brew || brew_shellenv || true
 
-if have git; then
-  ok "git $(git --version | awk '{print $3}')"
-else
-  note 'git не найден — ставлю.'
-  if ensure_brew; then
-    brew install git >/dev/null 2>&1 || true
-  fi
-  have git || die "Не удалось поставить git. Поставьте Command Line Tools: xcode-select --install"
-  ok "git $(git --version | awk '{print $3}')"
-fi
+ensure_git
+ok "git $(git --version | awk '{print $3}')"
 
-install_node() {
-  if ensure_brew; then
-    note 'Ставлю Node через Homebrew…'
-    brew install node >/dev/null 2>&1 || brew upgrade node >/dev/null 2>&1 || true
-    brew_shellenv || true
-  fi
-  have node
-}
-
-if have node; then
-  ok "Node.js $(node --version)"
-else
-  install_node || die "Не удалось поставить Node.js. Поставьте его с https://nodejs.org и запустите установщик снова."
-  ok "Node.js $(node --version)"
-fi
+# Замершая связь не должна держать git, npm и pnpm вечно.
+export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60
+export npm_config_fetch_timeout=60000
 
 # --- исходники ---------------------------------------------------------------
 #
@@ -363,7 +476,7 @@ if [ -n "$PREVIOUS_COMMIT" ]; then
     git -C "$SOURCE_DIR" stash push -m "$stash_name" >/dev/null 2>&1 || true
   fi
   if [ -n "$REF" ]; then
-    git -C "$SOURCE_DIR" fetch --no-tags origin "+refs/tags/$REF:refs/tags/$REF"     || die 'Не удалось выполнить: git fetch'
+    git -C "$SOURCE_DIR" fetch --no-tags origin "+refs/tags/$REF:refs/tags/$REF"     || die_step 'скачать исходники с GitHub'
     # Установка новее выпуска (стояла на вершине main до первых выпусков) —
     # назад не ставим: данные новой версии старая может не понять.
     mine="$(git -C "$SOURCE_DIR" log -1 --format=%ct HEAD 2>/dev/null || echo 0)"
@@ -380,7 +493,7 @@ if [ -n "$PREVIOUS_COMMIT" ]; then
     # `origin/<ветка>`, и `checkout` падал с «pathspec did not match» — сменить
     # ветку без удаления папки было нельзя. Refspec заводит ссылку явно, а
     # `checkout -B` переводит на неё; отдельный `pull` после этого не нужен.
-    git -C "$SOURCE_DIR" fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"     || die 'Не удалось выполнить: git fetch'
+    git -C "$SOURCE_DIR" fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"     || die_step 'скачать исходники с GitHub'
     git -C "$SOURCE_DIR" checkout -B "$BRANCH" "origin/$BRANCH"     || die 'Не удалось выполнить: git checkout'
     # Вершина ветки, а не «что-то из неё»: между fetch и checkout ничего не
     # пропало, и человек получает ровно то, что лежит в origin сейчас.
@@ -389,7 +502,7 @@ if [ -n "$PREVIOUS_COMMIT" ]; then
 else
   mkdir -p "$INSTALL_ROOT"
   # `--branch` принимает и тег: клон встаёт прямо на выпуск.
-  git clone --depth 1 --branch "${REF:-$BRANCH}" "$REPO_URL" "$SOURCE_DIR" || die 'Не удалось выполнить: git clone'
+  git clone --depth 1 --branch "${REF:-$BRANCH}" "$REPO_URL" "$SOURCE_DIR" || die_step 'скачать исходники с GitHub'
 fi
 [ -f "$SOURCE_DIR/app/main.ts" ] \
   || die "В «$WHAT» нет приложения Rujarvis (app/main.ts). Укажите выпуск через --version или ветку через --branch."
@@ -398,25 +511,12 @@ ok "Исходники: $SOURCE_DIR"
 
 # --- версия Node -------------------------------------------------------------
 #
-# Node нужен только для сборки: годится закреплённый мажор и всё, что новее.
+# Годится закреплённый в проекте мажор и всё, что новее.
 
-if [ -f "$SOURCE_DIR/.nvmrc" ]; then
-  wanted_node="$(tr -d ' \t\r\n' < "$SOURCE_DIR/.nvmrc")"
-  wanted_major="$(major_of "$wanted_node")"
-  current_major="$(major_of "$(node --version)")"
-  if [ "$current_major" -lt "$wanted_major" ]; then
-    note "Установлен Node $(node --version), нужен $wanted_major или новее — обновляю."
-    install_node || true
-    current_major="$(major_of "$(node --version)")"
-    [ "$current_major" -ge "$wanted_major" ] \
-      || die "Нужен Node.js $wanted_major или новее, а установлен $(node --version).
-
-Обновите Node и запустите установщик снова:
-
-    brew upgrade node"
-  fi
-  ok "Node.js $(node --version)"
-fi
+wanted_node="$(tr -d ' \t\r\n' < "$SOURCE_DIR/.nvmrc" 2>/dev/null || true)"
+ensure_node "$(major_of "${wanted_node:-$NODE_VERSION}")" \
+  || die "Не удалось поставить Node.js. Поставьте его с https://nodejs.org и запустите установщик снова."
+ok "Node.js $(node --version)"
 
 # --- версия pnpm -------------------------------------------------------------
 #
@@ -468,12 +568,12 @@ if [ -n "$wanted_pnpm" ]; then
     fi
 
     [ -n "$current_pnpm" ] && [ "$(major_of "$current_pnpm")" = "$wanted_pnpm_major" ] \
-      || die "Нужен pnpm $wanted_pnpm, а pnpm отвечает «${current_pnpm:-ничего}».
+      || { online || die_step "поставить pnpm $wanted_pnpm"; die "Нужен pnpm $wanted_pnpm, а pnpm отвечает «${current_pnpm:-ничего}».
 
 Выполните вручную и запустите установщик снова:
 
     npm install -g pnpm@$wanted_pnpm
-    pnpm --version"
+    pnpm --version"; }
 
     ok "pnpm $current_pnpm"
   fi
@@ -490,7 +590,7 @@ mkdir -p "$INSTALL_ROOT/update"
 build_app() { ( cd "$SOURCE_DIR" && pnpm install --frozen-lockfile && pnpm build ); }
 if ! build_app; then
   if [ -z "$PREVIOUS_COMMIT" ] || [ "$PREVIOUS_COMMIT" = "$NEW_COMMIT" ]; then
-    die 'Не удалось выполнить: pnpm install и pnpm build'
+    die_step 'pnpm install и pnpm build'
   fi
   warn 'Новая версия не собралась.'
   warn "Возвращаю прежнюю версию ($(printf '%s' "$PREVIOUS_COMMIT" | cut -c1-7)) и собираю её."
@@ -555,13 +655,13 @@ fi
 if [ "$EDITION" = "notes" ]; then step 'Настраиваю вариант «только конспекты»'; else step 'Скачиваю модели речи'; fi
 if [ -n "$WHISPER_MODEL" ]; then
   ( cd "$SOURCE_DIR" && pnpm jarvis:setup -- --language "$LANGUAGE" --edition "$EDITION" --model "$WHISPER_MODEL" ) \
-    || die 'Не удалось выполнить: jarvis:setup'
+    || die_step 'jarvis:setup'
 else
   ( cd "$SOURCE_DIR" && pnpm jarvis:setup -- --language "$LANGUAGE" --edition "$EDITION" ) \
-    || die 'Не удалось выполнить: jarvis:setup'
+    || die_step 'jarvis:setup'
 fi
 
-# Распознавание лекций: whisper.cpp от Homebrew (на Apple Silicon он считает
+# Распознавание лекций: готовая сборка whisper.cpp (на Apple Silicon она считает
 # через Metal) и модель для лекций. Без него конспект только пишет звук —
 # расшифровать нечем. Конспектору оно нужно всегда, полному Джарвису — когда
 # назван язык лекций. Не поставилось — установка не срывается, а говорит, как
@@ -571,13 +671,14 @@ fi
 # из настроек (пусто — язык интерфейса). «Обновить» запускает установщик без
 # ключа, и подставь мы здесь язык интерфейса — у человека с лекциями на иврите
 # обновление молча переключило бы слух на русский.
+LECTURES_MISSING=0
 if [ -n "$LECTURE_LANGUAGE" ] || [ "$EDITION" = "notes" ]; then
   step 'Распознавание лекций'
   if ( cd "$SOURCE_DIR" && pnpm jarvis:gpu-stt && pnpm jarvis:lecture-model ${LECTURE_LANGUAGE:+-- "$LECTURE_LANGUAGE"} ) </dev/null; then
     ok 'Распознавание лекций поставлено.'
   else
-    warn "Распознавание лекций не поставилось. Повторить в папке $SOURCE_DIR:"
-    warn "    pnpm jarvis:gpu-stt && pnpm jarvis:lecture-model ${LECTURE_LANGUAGE:+-- $LECTURE_LANGUAGE}"
+    LECTURES_MISSING=1
+    warn 'Распознавание лекций не поставилось — причина строкой выше.'
   fi
 fi
 
@@ -633,7 +734,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 PLIST
 
 # PATH у приложения из Finder и из автозапуска — /usr/bin:/bin:/usr/sbin:/sbin,
-# без Homebrew и npm. Тогда нет node — а на нём хук красных линий, — и не
+# без папки Джарвиса, Homebrew и npm. Тогда нет node — а на нём хук красных линий, — и не
 # запускаются Codex и Claude Code, поставленные через npm: это скрипты
 # «#!/usr/bin/env node», и они падают с «env: node: No such file». Ярлык
 # дописывает папки сам: ту, где node нашёл установщик, и обычные места
@@ -690,7 +791,12 @@ fi
 
 # --- итог --------------------------------------------------------------------
 
-printf '\n  %sГотово.%s\n\n' "$C_OK" "$C_OFF"
+if [ "$LECTURES_MISSING" = "1" ]; then
+  printf '\n  %sПочти готово: нет распознавания лекций.%s\n' "$C_WARN" "$C_OFF"
+  printf '  Без него лекция запишется, но конспекта не будет. %s\n\n' "$AGAIN"
+else
+  printf '\n  %sГотово.%s\n\n' "$C_OK" "$C_OFF"
+fi
 if [ "$EDITION" = "notes" ]; then
   printf '  Rujarvis живёт в строке меню. При первом запуске он проведёт по настройке:\n'
   printf '  язык лекций, вход в Claude Code или Codex, проверка микрофона.\n'

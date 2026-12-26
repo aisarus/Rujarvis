@@ -103,6 +103,26 @@ export function resolveCli(
   return null;
 }
 
+/**
+ * Команда входа, которую человек наберёт в терминале сам.
+ *
+ * На маке CLI из папки Джарвиса Терминал по имени не находит, а Codex ещё и
+ * запускается через Node из той же папки — тогда команда полными путями.
+ */
+export function signInCommand(
+  cli: Cli,
+  platform: NodeJS.Platform = process.platform,
+  home: string = jarvisHome(),
+  exists: (file: string) => boolean = existsSync,
+  found: string | null = resolveCli(cli),
+): string {
+  const доводы = cli === 'claude' ? 'auth login' : 'login';
+  const свой = jarvisCliPath(cli, home, platform);
+  if (platform !== 'darwin' || found !== свой) return `${cli} ${доводы}`;
+  const node = path.join(home, 'node', 'bin', 'node');
+  return cli === 'codex' && exists(node) ? `"${node}" "${свой}" ${доводы}` : `"${свой}" ${доводы}`;
+}
+
 async function version(file: string): Promise<string | null> {
   try {
     // `.cmd` на Windows запускается только через оболочку — И ТОЛЬКО В

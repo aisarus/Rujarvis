@@ -1,5 +1,5 @@
 // Минимальные типы для двух потоковых пакетов распаковки моделей: своих
-// типов у них нет, а нужны нам три вызова.
+// типов у них нет, а нужны нам считаные вызовы.
 declare module 'tar-stream' {
   import type { Readable, Writable } from 'node:stream';
   export interface Headers {
@@ -7,13 +7,19 @@ declare module 'tar-stream' {
     type?: string;
     mode?: number;
     size?: number;
+    /** Куда ведёт ссылка (type: symlink). */
+    linkname?: string | null;
   }
   export interface Extract extends Writable {
     on(event: 'entry', listener: (header: Headers, stream: Readable, next: () => void) => void): this;
     on(event: 'finish' | 'close', listener: () => void): this;
     on(event: 'error', listener: (error: Error) => void): this;
   }
-  const tar: { extract(): Extract };
+  export interface Pack extends Readable {
+    entry(header: Headers, content?: string): Writable;
+    finalize(): void;
+  }
+  const tar: { extract(): Extract; pack(): Pack };
   export default tar;
 }
 

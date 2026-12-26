@@ -1,0 +1,75 @@
+#!/bin/bash
+#
+# Установка на маке с пропадающим интернетом (CI, голый мак).
+#
+#   install-dead-net.sh <ветка>
+#
+# На каждом большом скачивании связь замирает: установщик обязан сам закончить
+# внятным сообщением, а не висеть. Потом окно закрывают посреди сборки. Каждый
+# повторный запуск продолжает начатое, последний — доводит до «Готово».
+
+set -uo pipefail
+branch="$1"
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+home="$HOME/Library/Application Support/Rujarvis"
+dead=/tmp/net-dead
+log=/tmp/install-dead-net.log
+rm -f "$dead"
+
+/usr/bin/python3 "$repo/scripts/qa/dead-net-proxy.py" 18080 "$dead" 12 &
+proxy=$!
+trap 'rm -f "$dead"; kill "$proxy" 2>/dev/null' EXIT
+sleep 1
+export https_proxy=http://127.0.0.1:18080 HTTPS_PROXY=http://127.0.0.1:18080 NODE_USE_ENV_PROXY=1
+
+fail() { echo "НЕ ПРОШЛО: $1"; echo '--- конец журнала установки'; tail -40 "$log"; exit 1; }
+
+tree() { local child; for child in $(pgrep -P "$1"); do tree "$child"; done; echo "$1"; }
+
+# $1 — строка журнала, после которой ломаем; $2 — через сколько секунд; $3 — net или close
+attempt() {
+  local pid start code
+  : > "$log"
+  bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en --no-launch >"$log" 2>&1 </dev/null &
+  pid=$!
+  start=$SECONDS
+  until grep -q "$1" "$log"; do
+    kill -0 "$pid" 2>/dev/null || fail "установка кончилась раньше шага «$1»"
+    [ $((SECONDS - start)) -lt 900 ] || fail "шаг «$1» не начался за 15 минут"
+    sleep 0.3
+  done
+  sleep "$2"
+  kill -0 "$pid" 2>/dev/null || fail "шаг «$1» успел закончиться: ломать нечего"
+  if [ "$3" = close ]; then
+    kill -9 $(tree "$pid") 2>/dev/null
+    wait "$pid" 2>/dev/null
+    echo "прошло: окно закрыто посреди шага «$1»"
+    return 0
+  fi
+  touch "$dead"
+  start=$SECONDS
+  while kill -0 "$pid" 2>/dev/null; do
+    [ $((SECONDS - start)) -lt 900 ] || { kill -9 $(tree "$pid"); fail "без интернета на шаге «$1» установка висит дольше 15 минут"; }
+    sleep 1
+  done
+  wait "$pid"; code=$?
+  rm -f "$dead"
+  grep -q 'ту же команду ещё раз' "$log" || fail "на шаге «$1» нет понятного сообщения (код $code)"
+  if grep -q 'Готово\.' "$log"; then fail "без интернета на шаге «$1» установщик сказал «Готово»"; fi
+  echo "прошло: «$1» без интернета — остановка через $((SECONDS - start)) с, код $code:"
+  tail -5 "$log" | sed 's/^/    /'
+}
+
+attempt 'Получаю исходники' 0.5 net
+attempt 'Скачиваю Node.js' 2 net
+attempt 'Ставлю зависимости и собираю' 4 close
+attempt 'Ставлю зависимости и собираю' 6 net
+attempt 'Распознавание лекций' 12 net
+
+bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en --no-launch >"$log" 2>&1 </dev/null || fail 'с интернетом установка не дошла до конца'
+grep -q 'Готово\.' "$log" || fail 'последний запуск не сказал «Готово»'
+grep -E 'загрузка|модель|программа' "$log" | head -5
+"$home/models/whisper-gpu/runtime/bin/whisper-server" --help >/dev/null 2>&1 || fail 'сервер распознавания не запускается'
+[ "$(find "$home/models/whisper-gpu" -name '*.bin' | wc -l)" -ge 2 ] || fail 'моделей не две'
+[ -z "$(find "$home" -maxdepth 3 -name '*.partial' -print -quit)" ] || fail 'остались недокачанные куски'
+echo 'прошло: с интернетом всё доведено до конца'
