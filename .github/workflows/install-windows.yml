@@ -566,6 +566,27 @@ jobs:
           grep -a 'Всего' /tmp/onboarding.log || { echo 'Замер не дошёл до итога: судить не по чему.'; exit 1; }
           test "$code" -eq 0 || { echo "Онбординг не проходится (код $code)"; exit 1; }
 
+      - name: 'Конспект с подставного микрофона: плашка, запись, расшифровка'
+        # Как на маке (install-macos.yml): публичный образец длиннее минуты,
+        # потеря звука начинается с тридцатой секунды.
+        shell: bash
+        run: |
+          set -o pipefail
+          cd "$LOCALAPPDATA/Rujarvis/src"
+          curl -fsSL -o "$RUNNER_TEMP/jfk.wav" https://github.com/ggml-org/whisper.cpp/raw/master/samples/jfk.wav
+          python - "$RUNNER_TEMP/jfk.wav" "$RUNNER_TEMP/lecture.wav" <<'PY'
+          import sys, wave
+          src = wave.open(sys.argv[1]); p = src.getparams(); frames = src.readframes(src.getnframes())
+          pause = bytes(p.sampwidth * p.nchannels * p.framerate * 2)
+          out = wave.open(sys.argv[2], 'wb'); out.setparams(p); out.writeframes((frames + pause) * 6); out.close()
+          PY
+          set +e
+          pnpm jarvis:notes-check -- --file="$RUNNER_TEMP/lecture.wav" --expect=country --language=en 2>&1 | tee /tmp/notes-check.log | tail -20
+          code=$?
+          set -e
+          grep -a 'Всего' /tmp/notes-check.log || { echo 'Проверка не дошла до итога: судить не по чему.'; exit 1; }
+          test "$code" -eq 0 || { echo "Лекция не записывается (код $code)"; exit 1; }
+
       - name: Удаление начисто
         # Установка → удаление → не осталось ничего, кроме названного: папки
         # результатов на рабочем столе и входа в Claude Code и Codex. Их
