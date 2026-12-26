@@ -401,6 +401,33 @@ if [ "$(uname -s)" = "Darwin" ]; then
   for pid in $started; do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
   rm -rf "$own_dir" "$other_dir"
+
+  # --- сторож сети: прерывает только то, что встало без интернета -------------
+  # shellcheck source=/dev/null
+  . "$SCRIPT"
+  set +e
+  GUARD_PAUSE=1
+  stuck() { ( sleep 60; true ); }
+  fine() { ( sleep 5; true ); }
+  online() { return 1; }
+  began=$SECONDS
+  guard stuck 2>/dev/null
+  code=$?
+  check 'сторож: без сети зависшая команда прервана' "$([ "$code" -ne 0 ] && [ $((SECONDS - began)) -lt 20 ] && printf 'да')"
+  check 'сторож: помечено, что пропал интернет' "$([ "$NET_LOST" = "1" ] && printf 'да')"
+  check 'сторож: от прерванной команды ничего не осталось' "$(pgrep -P $$ sleep >/dev/null || printf 'да')"
+  NET_LOST=0
+  online() { return 0; }
+  guard fine
+  check 'сторож: с сетью долгая команда доходит до конца' "$([ "$?" -eq 0 ] && [ "$NET_LOST" = "0" ] && printf 'да')"
+  guard false
+  check 'сторож: обычная ошибка — не «пропал интернет»' "$([ "$?" -eq 1 ] && [ "$NET_LOST" = "0" ] && printf 'да')"
+  # Сеть моргнула: две неудачи из трёх — ещё не обрыв.
+  blink="$(mktemp)"
+  online() { printf 'x' >> "$blink"; [ $(($(wc -c < "$blink") % 3)) -eq 0 ]; }
+  guard fine
+  check 'сторож: короткий сбой связи команду не рвёт' "$([ "$?" -eq 0 ] && [ "$NET_LOST" = "0" ] && printf 'да')"
+  rm -f "$blink"
 else
   printf '  пропуск: процессы установки проверяются на маке\n'
 fi

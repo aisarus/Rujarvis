@@ -43,6 +43,7 @@ WHISPER_MODEL=""
 EDITION=""
 LECTURE_LANGUAGE=""
 WITH_CODEX=0
+CODEX_MISSING=0
 AUTOSTART=0
 LAUNCH=1
 
@@ -74,9 +75,36 @@ online() { curl -fsI --connect-timeout 10 --max-time 20 -o /dev/null https://git
 
 # Шаг сорвался: отличить пропавший интернет от настоящей поломки.
 die_step() {
-  if online; then die "Не удалось выполнить: $1"; fi
+  if [ "$NET_LOST" != "1" ] && online; then die "Не удалось выполнить: $1"; fi
   die "Пропал интернет, установка остановилась на шаге: $1.
 $AGAIN"
+}
+
+# Сетевая команда под присмотром. git, npm и загрузка Electron на замершей связи
+# молчат по пять минут; здесь интернета нет три проверки подряд — команда
+# прерывается, и die_step говорит, что случилось.
+NET_LOST=0
+guard() {
+  local code=0 dog
+  (
+    me="$(exec sh -c 'echo $PPID')"
+    misses=0
+    while sleep "${GUARD_PAUSE:-10}" && kill -0 $$ 2>/dev/null; do
+      if online; then misses=0; continue; fi
+      misses=$((misses + 1))
+      [ "$misses" -ge 3 ] || continue
+      for child in $(pgrep -P $$ 2>/dev/null || true); do
+        [ "$child" = "$me" ] || kill_tree "$child"
+      done
+      exit 0
+    done
+  ) >/dev/null 2>&1 &
+  dog=$!
+  "$@" || code=$?
+  kill "$dog" 2>/dev/null || true
+  # Сторож кончил сам или команда снята сигналом TERM (143) — прервал её он.
+  if { wait "$dog" 2>/dev/null || [ "$code" -eq 143 ]; } && [ "$code" -ne 0 ]; then NET_LOST=1; fi
+  return "$code"
 }
 
 # Скачать файл с докачкой. Замершая связь — тоже обрыв: полминуты без данных, и
@@ -476,7 +504,7 @@ if [ -n "$PREVIOUS_COMMIT" ]; then
     git -C "$SOURCE_DIR" stash push -m "$stash_name" >/dev/null 2>&1 || true
   fi
   if [ -n "$REF" ]; then
-    git -C "$SOURCE_DIR" fetch --no-tags origin "+refs/tags/$REF:refs/tags/$REF"     || die_step 'скачать исходники с GitHub'
+    guard git -C "$SOURCE_DIR" fetch --no-tags origin "+refs/tags/$REF:refs/tags/$REF"     || die_step 'скачать исходники с GitHub'
     # Установка новее выпуска (стояла на вершине main до первых выпусков) —
     # назад не ставим: данные новой версии старая может не понять.
     mine="$(git -C "$SOURCE_DIR" log -1 --format=%ct HEAD 2>/dev/null || echo 0)"
@@ -493,7 +521,7 @@ if [ -n "$PREVIOUS_COMMIT" ]; then
     # `origin/<ветка>`, и `checkout` падал с «pathspec did not match» — сменить
     # ветку без удаления папки было нельзя. Refspec заводит ссылку явно, а
     # `checkout -B` переводит на неё; отдельный `pull` после этого не нужен.
-    git -C "$SOURCE_DIR" fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"     || die_step 'скачать исходники с GitHub'
+    guard git -C "$SOURCE_DIR" fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"     || die_step 'скачать исходники с GitHub'
     git -C "$SOURCE_DIR" checkout -B "$BRANCH" "origin/$BRANCH"     || die 'Не удалось выполнить: git checkout'
     # Вершина ветки, а не «что-то из неё»: между fetch и checkout ничего не
     # пропало, и человек получает ровно то, что лежит в origin сейчас.
@@ -502,7 +530,7 @@ if [ -n "$PREVIOUS_COMMIT" ]; then
 else
   mkdir -p "$INSTALL_ROOT"
   # `--branch` принимает и тег: клон встаёт прямо на выпуск.
-  git clone --depth 1 --branch "${REF:-$BRANCH}" "$REPO_URL" "$SOURCE_DIR" || die_step 'скачать исходники с GitHub'
+  guard git clone --depth 1 --branch "${REF:-$BRANCH}" "$REPO_URL" "$SOURCE_DIR" || die_step 'скачать исходники с GitHub'
 fi
 [ -f "$SOURCE_DIR/app/main.ts" ] \
   || die "В «$WHAT» нет приложения Rujarvis (app/main.ts). Укажите выпуск через --version или ветку через --branch."
@@ -547,7 +575,8 @@ if [ -n "$wanted_pnpm" ]; then
     fi
 
     note 'Ставлю pnpm через npm.'
-    npm install -g "pnpm@$wanted_pnpm" >/dev/null 2>&1 || true
+    guard npm install -g "pnpm@$wanted_pnpm" >/dev/null 2>&1 || true
+    if [ "$NET_LOST" = "1" ]; then die_step "поставить pnpm $wanted_pnpm"; fi
     current_pnpm="$(pnpm_version_here || true)"
 
     if [ -z "$current_pnpm" ] || [ "$(major_of "$current_pnpm")" != "$wanted_pnpm_major" ]; then
@@ -588,7 +617,7 @@ step 'Ставлю зависимости и собираю'
 mkdir -p "$INSTALL_ROOT/update"
 [ -n "$PREVIOUS_COMMIT" ] && printf '%s\n' "$PREVIOUS_COMMIT" > "$INSTALL_ROOT/update/previous-version.txt"
 build_app() { ( cd "$SOURCE_DIR" && pnpm install --frozen-lockfile && pnpm build ); }
-if ! build_app; then
+if ! guard build_app; then
   if [ -z "$PREVIOUS_COMMIT" ] || [ "$PREVIOUS_COMMIT" = "$NEW_COMMIT" ]; then
     die_step 'pnpm install и pnpm build'
   fi
@@ -639,15 +668,28 @@ if [ "$WITH_CODEX" = "1" ]; then
   step 'Ставлю Codex'
   PATH="$INSTALL_ROOT/node/bin:$PATH"
   export PATH
-  if have codex; then
-    ok "Codex уже есть: $(codex --version 2>/dev/null | head -1)"
+  # Есть команда — ещё не есть Codex: npm прощает недокачанную часть под эту
+  # платформу, и codex остаётся на месте, но не запускается.
+  codex_version() { codex --version 2>/dev/null | head -1; }
+  codex_now="$(codex_version || true)"
+  if [ -n "$codex_now" ]; then
+    ok "Codex уже есть: $codex_now"
   else
-    npm install -g @openai/codex </dev/null >/dev/null 2>&1       || npm_config_prefix="$INSTALL_ROOT/node" npm install -g @openai/codex </dev/null >/dev/null 2>&1       || true
-    if have codex; then
-      ok "Codex $(codex --version 2>/dev/null | head -1)"
+    guard npm install -g @openai/codex </dev/null >/dev/null 2>&1 || true
+    hash -r
+    codex_now="$(codex_version || true)"
+    if [ -z "$codex_now" ] && [ "$NET_LOST" != "1" ]; then
+      npm_config_prefix="$INSTALL_ROOT/node" guard npm install -g @openai/codex </dev/null >/dev/null 2>&1 || true
+      hash -r
+      codex_now="$(codex_version || true)"
+    fi
+    if [ -n "$codex_now" ]; then
+      ok "Codex: $codex_now"
       note 'Войти: при первом запуске, шаг «Claude Code или Codex» → «Войти» у Codex (вход через ChatGPT в браузере).'
     else
-      warn 'Codex не поставился. Вручную: npm install -g @openai/codex — потом codex login.'
+      if [ "$NET_LOST" = "1" ] || ! online; then die_step 'поставить Codex'; fi
+      CODEX_MISSING=1
+      warn 'Codex не поставился.'
     fi
   fi
 fi
@@ -794,6 +836,11 @@ fi
 if [ "$LECTURES_MISSING" = "1" ]; then
   printf '\n  %sПочти готово: нет распознавания лекций.%s\n' "$C_WARN" "$C_OFF"
   printf '  Без него лекция запишется, но конспекта не будет. %s\n\n' "$AGAIN"
+elif [ "$CODEX_MISSING" = "1" ]; then
+  printf '\n  %sПочти готово: не поставился Codex.%s\n' "$C_WARN" "$C_OFF"
+  printf '  Без него лекция запишется и расшифруется, но конспекта не будет.\n'
+  printf '  Поставить: при первом запуске, шаг «Claude Code или Codex» → «Установить» у Codex,\n'
+  printf '  или запустите ту же команду ещё раз.\n\n'
 else
   printf '\n  %sГотово.%s\n\n' "$C_OK" "$C_OFF"
 fi

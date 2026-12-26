@@ -30,7 +30,7 @@ tree() { local child; for child in $(pgrep -P "$1"); do tree "$child"; done; ech
 attempt() {
   local pid start code
   : > "$log"
-  bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en --no-launch >"$log" 2>&1 </dev/null &
+  bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en --codex --no-launch >"$log" 2>&1 </dev/null &
   pid=$!
   start=$SECONDS
   until grep -q "$1" "$log"; do
@@ -49,7 +49,7 @@ attempt() {
   touch "$dead"
   start=$SECONDS
   while kill -0 "$pid" 2>/dev/null; do
-    [ $((SECONDS - start)) -lt 900 ] || { kill -9 $(tree "$pid"); fail "без интернета на шаге «$1» установка висит дольше 15 минут"; }
+    [ $((SECONDS - start)) -lt 240 ] || { kill -9 $(tree "$pid"); fail "без интернета на шаге «$1» установка висит дольше четырёх минут"; }
     sleep 1
   done
   wait "$pid"; code=$?
@@ -64,10 +64,20 @@ attempt 'Получаю исходники' 0.5 net
 attempt 'Скачиваю Node.js' 2 net
 attempt 'Ставлю зависимости и собираю' 4 close
 attempt 'Ставлю зависимости и собираю' 6 net
+attempt 'Ставлю Codex' 2 net
 attempt 'Распознавание лекций' 12 net
 
-bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en --no-launch >"$log" 2>&1 </dev/null || fail 'с интернетом установка не дошла до конца'
+again() { bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en --codex --no-launch >"$log" 2>&1 </dev/null; }
+again || fail 'с интернетом установка не дошла до конца'
 grep -q 'Готово\.' "$log" || fail 'последний запуск не сказал «Готово»'
+PATH="$home/node/bin:$PATH" codex --version || fail '«Готово», а Codex не запускается'
+
+# npm прощает недокачанную часть Codex: команда на месте, а не работает.
+rm -rf "$home"/node/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-*
+if PATH="$home/node/bin:$PATH" codex --version >/dev/null 2>&1; then fail 'сломать Codex не вышло: проверять нечего'; fi
+again || fail 'со сломанным Codex установка не дошла до конца'
+PATH="$home/node/bin:$PATH" codex --version || fail 'повторный запуск не починил Codex'
+echo 'прошло: недокачанный Codex починен повторным запуском'
 grep -E 'загрузка|модель|программа' "$log" | head -5
 "$home/models/whisper-gpu/runtime/bin/whisper-server" --help >/dev/null 2>&1 || fail 'сервер распознавания не запускается'
 [ "$(find "$home/models/whisper-gpu" -name '*.bin' | wc -l)" -ge 2 ] || fail 'моделей не две'
