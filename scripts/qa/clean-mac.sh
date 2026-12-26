@@ -35,10 +35,14 @@ show() {
   done
 }
 
-tools=(/var/db/xcode_select_link /Applications/Xcode.app /Library/Developer/CommandLineTools)
+# Xcode у раннера несколько, и без ссылки xcode-select находит любой из них.
+shopt -s nullglob
+tools=(/var/db/xcode_select_link /Library/Developer/CommandLineTools /Applications/Xcode*.app)
+hidden_tools=(/var/db/xcode_select_link /Library/Developer/CommandLineTools)
+for path in "$away"/Applications/Xcode*.app; do hidden_tools+=("${path#"$away"}"); done
 case "${1:-}" in
   homebrew) hide /opt/homebrew /usr/local/Homebrew /usr/local/Cellar /usr/local/opt /usr/local/bin /usr/local/lib/node_modules ;;
   tools) hide "${tools[@]}" ;;
-  tools-back) show "${tools[@]}" ;;
+  tools-back) show "${hidden_tools[@]}" ;;
   *) echo 'clean-mac.sh homebrew | tools | tools-back' >&2; exit 2 ;;
 esac
