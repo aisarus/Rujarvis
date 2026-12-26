@@ -111,15 +111,15 @@ async function main(): Promise<number> {
     await шаг(`«Установить» ставит ${ставить} без Терминала`, async () => {
       const до = await cliStatus(ставить);
       if (до.installed) return { вид: 'нечем мерить', что: `${ставить} уже стоит: ${до.path}` };
-      const нажато = await нажать('[data-act=install]');
+      // На голом компьютере кнопок «Установить» две — нажимаем у своего агента.
+      const своя = `[...document.querySelectorAll('.card')].find((c) => c.querySelector('h2')?.textContent.startsWith(${JSON.stringify(ставить === 'claude' ? 'Claude' : 'Codex')}))?.querySelector('[data-act=install]')`;
+      const нажато = await js<string>(`(() => { const b = ${своя}; if (!b) return 'нет кнопки'; b.click(); return 'ok'; })()`);
       if (нажато !== 'ok') return { вид: 'не прошло', что: `«Установить»: ${нажато}` };
       const встал = await ждать(async () => (await cliStatus(ставить)).installed, 8 * 60_000);
       const ошибка = await текст('[data-act=install-error]');
       if (!встал) return { вид: 'не прошло', что: `за 8 минут не встал${ошибка ? `: ${ошибка}` : ''}` };
       const после = await cliStatus(ставить);
-      // Своя карточка, а не любая: «установлен» у Codex было видно и до
-      // установки, и проверка шла дальше, пока страница ещё не перерисовалась.
-      const карточкаВидит = await ждать(async () => js<boolean>(`document.querySelector('[data-act=install]') === null`), 60_000);
+      const карточкаВидит = await ждать(async () => js<boolean>(`!${своя}`), 60_000);
       return карточкаВидит ? { вид: 'прошло', что: `${после.path} ${после.version ?? ''}` } : { вид: 'не прошло', что: 'встал, а карточка не показала «установлен»' };
     });
   }
