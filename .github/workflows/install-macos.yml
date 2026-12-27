@@ -697,7 +697,7 @@ jobs:
         run: |
           set -o pipefail
           cd "$HOME/Library/Application Support/Rujarvis/src"
-          curl -fsSL -o "$RUNNER_TEMP/jfk.wav" https://github.com/ggml-org/whisper.cpp/raw/master/samples/jfk.wav
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/jfk.wav" https://github.com/ggml-org/whisper.cpp/raw/master/samples/jfk.wav
           python3 - "$RUNNER_TEMP/jfk.wav" "$RUNNER_TEMP/lecture.wav" <<'PY'
           import sys, wave
           src = wave.open(sys.argv[1]); p = src.getparams(); frames = src.readframes(src.getnframes())
@@ -826,7 +826,7 @@ jobs:
         run: |
           set -o pipefail
           cd "$HOME/Library/Application Support/Rujarvis/src"
-          curl -fsSL -o "$RUNNER_TEMP/jfk.wav" https://github.com/ggml-org/whisper.cpp/raw/master/samples/jfk.wav
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/jfk.wav" https://github.com/ggml-org/whisper.cpp/raw/master/samples/jfk.wav
           pnpm jarvis:notes-check -- --file="$RUNNER_TEMP/jfk.wav" --expect=country --language=en 2>&1 | tail -20
 
   by-hand:
