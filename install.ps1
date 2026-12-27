@@ -753,8 +753,10 @@ function Start-Jarvis {
 # Обновление сорвалось — закрытый ради него Джарвис открывается снова. Снимается
 # на время сборки: полсобранного открывать нечего.
 $Reopen = $false
+$WasRunning = $false
 trap {
     if ($Reopen) { Start-PreviousJarvis }
+    elseif ($WasRunning) { Write-Note 'Джарвис пока закрыт: обновление остановилось на середине. Он откроется, когда установка дойдёт до конца.' }
     break
 }
 
@@ -992,6 +994,7 @@ try {
         Invoke-Checked -FilePath 'pnpm' -Arguments @('install', '--frozen-lockfile') -What 'pnpm install (откат)'
         Invoke-Checked -FilePath 'pnpm' -Arguments @('build') -What 'pnpm build (откат)'
         Write-Ok 'Прежняя версия собрана и работает как раньше.'
+        $WasRunning = $false
         Start-PreviousJarvis
         throw "Обновление не удалось: новая версия не собралась ($reason). Возвращена прежняя версия — Джарвис работает как раньше."
     }

@@ -125,3 +125,23 @@ for where in 'Получаю исходники' 'Ставлю Codex'; do
   before="$after"
   echo "прошло: обновление, интернет пропал на «$where» — Джарвис открыт снова"
 done
+
+# Посреди сборки открывать нечего: человеку сказано, что Джарвис закрыт, и повтор его открывает.
+# Пакеты и их запасы отложены в сторону: шагу есть что качать.
+mkdir -p /tmp/build-aside
+for part in "$home/src/node_modules" "$HOME/Library/pnpm/store" "$HOME/Library/Caches/electron" "$HOME/Library/Caches/pnpm"; do
+  if [ -e "$part" ]; then mv "$part" "/tmp/build-aside/$(printf '%s' "$part" | tr '/ ' '__')"; fi
+done
+: > "$log"
+bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en >"$log" 2>&1 </dev/null &
+pid=$!
+until grep -q 'Ставлю зависимости и собираю' "$log" || ! kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+touch "$dead"
+wait "$pid" && fail 'сборка без интернета сказала, что всё хорошо'
+rm -f "$dead"
+[ -z "$(running)" ] || fail 'полсобранный Джарвис открыт'
+grep -q 'Джарвис пока закрыт' "$log" || fail 'Джарвис закрыт, и об этом не сказано'
+bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en >"$log" 2>&1 </dev/null || fail 'повтор после обрыва сборки не дошёл до конца'
+sleep 5
+[ -n "$(running)" ] || fail 'после повтора Джарвис не открыт'
+echo 'прошло: обрыв посреди сборки — сказано, что Джарвис закрыт; повтор его открыл'

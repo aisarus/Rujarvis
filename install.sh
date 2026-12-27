@@ -470,9 +470,12 @@ WAS_RUNNING=0
 REOPEN=0
 reopen_on_failure() {
   local code=$?
-  if [ "$code" -ne 0 ] && [ "$REOPEN" = "1" ]; then
+  if [ "$code" -eq 0 ] || [ "$WAS_RUNNING" = "0" ]; then return; fi
+  if [ "$REOPEN" = "1" ]; then
     note 'Открываю Джарвиса снова.'
     open "$APP_DIR" || true
+  else
+    note 'Джарвис пока закрыт: обновление остановилось на середине. Он откроется, когда установка дойдёт до конца.'
   fi
 }
 trap reopen_on_failure EXIT
@@ -652,7 +655,7 @@ build_app() { ( cd "$SOURCE_DIR" && pnpm install --frozen-lockfile && pnpm build
 REOPEN=0
 if ! guard build_app; then
   if [ -z "$PREVIOUS_COMMIT" ] || [ "$PREVIOUS_COMMIT" = "$NEW_COMMIT" ]; then
-    die_step 'pnpm install и pnpm build'
+    die_step 'скачать составные части и собрать приложение'
   fi
   warn 'Новая версия не собралась.'
   warn "Возвращаю прежнюю версию ($(printf '%s' "$PREVIOUS_COMMIT" | cut -c1-7)) и собираю её."
@@ -665,6 +668,7 @@ if ! guard build_app; then
   ok 'Прежняя версия собрана и работает как раньше.'
   # Программа в ~/Applications указывает на те же исходники — её и запускаем.
   if [ "$LAUNCH" = "1" ] && [ -d "$APP_DIR" ]; then open "$APP_DIR" || true; fi
+  WAS_RUNNING=0
   die 'Обновление не удалось: новая версия не собралась. Возвращена прежняя версия — Джарвис работает как раньше.'
 fi
 ok 'Приложение собрано.'
