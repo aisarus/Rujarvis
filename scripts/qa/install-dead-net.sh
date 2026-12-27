@@ -71,6 +71,8 @@ attempt() {
   wait "$pid"; code=$?
   rm -f "$dead"
   grep -q 'ту же команду ещё раз' "$log" || fail "на шаге «$1» нет понятного сообщения (код $code)"
+  # Без распознавания лекций установка вправе закончиться, без остального — нет.
+  [ "$code" -ne 0 ] || [ "$1" = 'Распознавание лекций' ] || fail "обрыв пришёлся не на шаг «$1»: проверять нечего"
   if grep -q 'Готово\.' "$log"; then fail "без интернета на шаге «$1» установщик сказал «Готово»"; fi
   echo "прошло: «$1» без интернета — остановка через $((SECONDS - start)) с, код $code:"
   tail -5 "$log" | sed 's/^/    /'
@@ -80,8 +82,8 @@ attempt 'Получаю исходники' 0.5 net
 attempt 'Скачиваю Node.js' 2 net
 attempt 'Ставлю зависимости и собираю' 4 close
 attempt 'Ставлю зависимости и собираю' 6 net
-attempt 'Ставлю Codex' 2 ctrl-c
 attempt 'Ставлю Codex' 2 net
+attempt 'Ставлю Codex' 2 ctrl-c
 attempt 'Распознавание лекций' 12 net
 
 again() { bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en --codex --no-launch >"$log" 2>&1 </dev/null; }
@@ -109,22 +111,22 @@ before="$(running)"
 [ -n "$before" ] || fail 'Джарвис не открылся: проверять нечего'
 # Codex снова недокачан: его часть отложена в сторону, и шагу есть что качать.
 mkdir -p /tmp/codex-aside
-mv "$home"/node/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-* /tmp/codex-aside/
+mv "$home"/node/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-* "$HOME/.npm/_cacache" /tmp/codex-aside/
 for where in 'Получаю исходники' 'Ставлю Codex'; do
   : > "$log"
   bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en --codex >"$log" 2>&1 </dev/null &
   pid=$!
   until grep -q "$where" "$log" || ! kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
   touch "$dead"
-  wait "$pid" && fail "обновление без интернета («$where») сказало, что всё хорошо"
+  wait "$pid" && fail "обновление без интернета («${where}») сказало, что всё хорошо"
   rm -f "$dead"
-  grep -q 'ту же команду ещё раз' "$log" || fail "обновление без интернета («$where») не объяснило, что делать"
+  grep -q 'ту же команду ещё раз' "$log" || fail "обновление без интернета («${where}») не объяснило, что делать"
   sleep 5
   after="$(running)"
-  [ -n "$after" ] || fail "после сорванного обновления («$where») Джарвис не открыт"
+  [ -n "$after" ] || fail "после сорванного обновления («${where}») Джарвис не открыт"
   [ "$after" != "$before" ] || fail 'обновление не дошло до закрытия Джарвиса: проверять нечего'
   before="$after"
-  echo "прошло: обновление, интернет пропал на «$where» — Джарвис открыт снова"
+  echo "прошло: обновление, интернет пропал на «${where}» — Джарвис открыт снова"
 done
 
 # Посреди сборки открывать нечего: человеку сказано, что Джарвис закрыт, и повтор его открывает.

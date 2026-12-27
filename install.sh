@@ -296,20 +296,20 @@ parse_args() {
 
   case "$LANGUAGE" in
     ''|ru|en) ;;
-    *) die "Язык должен быть ru или en, а не «$LANGUAGE»." ;;
+    *) die "Язык должен быть ru или en, а не «${LANGUAGE}»." ;;
   esac
 
   if [ -n "$VERSION" ] && ! printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-    die "Выпуск — тег вида v0.3.0, а не «$VERSION»."
+    die "Выпуск — тег вида v0.3.0, а не «${VERSION}»."
   fi
   case "$EDITION" in
     ''|full|notes) ;;
-    *) die "Вариант должен быть full или notes, а не «$EDITION»." ;;
+    *) die "Вариант должен быть full или notes, а не «${EDITION}»." ;;
   esac
   case "$LECTURE_LANGUAGE" in
     '') ;;
     [a-z][a-z]|[a-z][a-z][a-z]) ;;
-    *) die "Язык лекций — код из двух-трёх букв (he, ru, en), а не «$LECTURE_LANGUAGE»." ;;
+    *) die "Язык лекций — код из двух-трёх букв (he, ru, en), а не «${LECTURE_LANGUAGE}»." ;;
   esac
 }
 
@@ -570,7 +570,7 @@ else
   guard git clone --depth 1 --branch "${REF:-$BRANCH}" "$REPO_URL" "$SOURCE_DIR" || die_step 'скачать исходники с GitHub'
 fi
 [ -f "$SOURCE_DIR/app/main.ts" ] \
-  || die "В «$WHAT» нет приложения Rujarvis (app/main.ts). Укажите выпуск через --version или ветку через --branch."
+  || die "В «${WHAT}» нет приложения Rujarvis (app/main.ts). Укажите выпуск через --version или ветку через --branch."
 NEW_COMMIT="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
 ok "Исходники: $SOURCE_DIR"
 
