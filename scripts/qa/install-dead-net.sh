@@ -106,12 +106,22 @@ open "$HOME/Applications/Rujarvis.app"
 for _ in $(seq 30); do [ -n "$(running)" ] && break; sleep 1; done
 before="$(running)"
 [ -n "$before" ] || fail 'Джарвис не открылся: проверять нечего'
-touch "$dead"
-bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en >"$log" 2>&1 </dev/null && fail 'обновление без интернета сказало, что всё хорошо'
-rm -f "$dead"
-grep -q 'ту же команду ещё раз' "$log" || fail 'обновление без интернета не объяснило, что делать'
-sleep 5
-after="$(running)"
-[ -n "$after" ] || fail 'после сорванного обновления Джарвис не открыт'
-[ "$after" != "$before" ] || fail 'обновление не дошло до закрытия Джарвиса: проверять нечего'
-echo 'прошло: обновление без интернета — прежний Джарвис открыт снова'
+# Codex снова недокачан: его часть отложена в сторону, и шагу есть что качать.
+mkdir -p /tmp/codex-aside
+mv "$home"/node/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-* /tmp/codex-aside/
+for where in 'Получаю исходники' 'Ставлю Codex'; do
+  : > "$log"
+  bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en --codex >"$log" 2>&1 </dev/null &
+  pid=$!
+  until grep -q "$where" "$log" || ! kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+  touch "$dead"
+  wait "$pid" && fail "обновление без интернета («$where») сказало, что всё хорошо"
+  rm -f "$dead"
+  grep -q 'ту же команду ещё раз' "$log" || fail "обновление без интернета («$where») не объяснило, что делать"
+  sleep 5
+  after="$(running)"
+  [ -n "$after" ] || fail "после сорванного обновления («$where») Джарвис не открыт"
+  [ "$after" != "$before" ] || fail 'обновление не дошло до закрытия Джарвиса: проверять нечего'
+  before="$after"
+  echo "прошло: обновление, интернет пропал на «$where» — Джарвис открыт снова"
+done

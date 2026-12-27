@@ -572,7 +572,7 @@ function renderWizard(main) {
     models: [s.stepModels, s.stepModelsHint],
     lecture: [s.stepLecture, s.stepLectureHint],
     mic: [s.stepMic, notesOnly() ? s.stepMicHintNotes : s.stepMicHint],
-    ready: [s.stepReady, notesOnly() ? s.stepReadyHintNotes : s.stepReadyHint],
+    ready: [s.stepReady, !notesOnly() ? s.stepReadyHint : агентГотов() ? s.stepReadyHintNotes : s.stepReadyHintNoAgent],
   };
   main.append(el(`<h1>${titles[name][0]}</h1>`), el(`<p class="hint">${titles[name][1]}</p>`));
 

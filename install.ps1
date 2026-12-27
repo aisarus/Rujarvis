@@ -750,7 +750,14 @@ function Start-Jarvis {
     Start-Process -FilePath $Electron -ArgumentList "`"$Entry`"$HomeArgument" -WorkingDirectory $SourceDir
 }
 
-# Обновление сорвалось — открыть прежнюю версию, если есть что открывать.
+# Обновление сорвалось — закрытый ради него Джарвис открывается снова. Снимается
+# на время сборки: полсобранного открывать нечего.
+$Reopen = $false
+trap {
+    if ($Reopen) { Start-PreviousJarvis }
+    break
+}
+
 function Start-PreviousJarvis {
     if ($NoLaunch) { return }
     $oldElectron = Join-Path $SourceDir 'node_modules\electron\dist\electron.exe'
@@ -778,6 +785,7 @@ Install-WithWinget -Id 'OpenJS.NodeJS.LTS' -Command 'node' -DisplayName 'Node.js
 if (-not (Test-Command 'pnpm')) { Install-Pnpm -Version '9.15.9' }
 
 $WasRunning = Stop-RunningJarvis -SourceDir $SourceDir
+$Reopen = $WasRunning
 if ($WasRunning) {
     if ($NoLaunch) { Write-Ok 'Работающий Джарвис закрыт; после установки запустите его ярлыком.' }
     else { Write-Ok 'Работающий Джарвис закрыт; после установки он запустится заново.' }
@@ -904,8 +912,6 @@ if ($PreviousCommit) {
         else { @('origin', "+refs/heads/${Branch}:refs/remotes/origin/${Branch}") }
     try { Invoke-Checked -FilePath 'git' -Arguments (@('-C', $SourceDir, 'fetch') + $fetch) -What 'git fetch' }
     catch {
-        # Файлы ещё прежние: закрытый для обновления Джарвис открывается снова.
-        if ($WasRunning) { Start-PreviousJarvis }
         throw "Не удалось скачать обновление с GitHub ($($_.Exception.Message)). Проверьте интернет и запустите установку ещё раз; до тех пор работает прежняя версия."
     }
     if ($Ref) {
@@ -968,6 +974,7 @@ try {
     if ($PreviousCommit) {
         Set-Content -LiteralPath (Join-Path $updateDir 'previous-version.txt') -Value $PreviousCommit -Encoding ASCII
     }
+    $Reopen = $false
     try {
         Invoke-Checked -FilePath 'pnpm' -Arguments @('install', '--frozen-lockfile') -What 'pnpm install'
         Invoke-Checked -FilePath 'pnpm' -Arguments @('build') -What 'pnpm build'
@@ -989,6 +996,7 @@ try {
         throw "Обновление не удалось: новая версия не собралась ($reason). Возвращена прежняя версия — Джарвис работает как раньше."
     }
     Write-Ok 'Приложение собрано.'
+    $Reopen = $WasRunning
 
     Write-Step ($(if ($NotesOnly) { 'Настраиваю вариант «только конспекты»' } else { 'Скачиваю модели речи' }))
     $setupArgs = @('jarvis:setup', '--', '--edition', $Edition)
