@@ -111,7 +111,7 @@ guard() {
       kill -KILL $stuck 2>/dev/null || true
       exit 0
     done
-  ) >/dev/null 2>&1 &
+  ) >/dev/null 2>&1 3>&- &
   dog=$!
   "$@" || code=$?
   [ -e "$lost" ] || kill "$dog" 2>/dev/null || true
@@ -421,7 +421,9 @@ fi
 main() {
 parse_args "$@"
 # Без ловушки Ctrl+C прерывал только текущую программу, а установка шла дальше.
-trap 'printf "\n"; warn "Установка прервана. Чтобы продолжить, запустите ту же команду ещё раз."; exit 130' INT
+# Ловушка срабатывает внутри шага, у которого вывод бывает закрыт, — отсюда 3.
+exec 3>&1
+trap 'exec >&3 2>&3; printf "\n"; warn "Установка прервана. Чтобы продолжить, запустите ту же команду ещё раз."; exit 130' INT
 [ -n "$EDITION" ] || EDITION="$(edition_from_settings)"
 
 printf '\n  %sRujarvis%s\n' "$C_STEP" "$C_OFF"

@@ -52,7 +52,8 @@ attempt() {
     kill -INT -- "-$pid"
     start=$SECONDS
     while kill -0 "$pid" 2>/dev/null; do
-      [ $((SECONDS - start)) -lt 30 ] || { kill -9 $(tree "$pid"); fail "Ctrl+C на шаге «$1» установку не остановил"; }
+      # npm сперва докачивает начатое: на медленной сети это минуты.
+      [ $((SECONDS - start)) -lt 180 ] || { kill -9 $(tree "$pid"); fail "Ctrl+C на шаге «$1» установку не остановил"; }
       sleep 0.5
     done
     wait "$pid"; code=$?
