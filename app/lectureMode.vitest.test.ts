@@ -282,6 +282,35 @@ describe('лекция не пропадает (ревью 10.11.2026)', () => {
     }
   });
 
+  it('звук пропал и не вернулся: сказано на плашке, пока лекция идёт, и осталось в конспекте', async () => {
+    папка.путь = await mkdtemp(path.join(tmpdir(), 'jarvis-lecture-silent-'));
+    const слух = await поддельныйСлух();
+    const options = { home: папка.путь, outputDir: папка.путь, lectureLanguage: 'he', notesLanguage: 'ru' as const, mainEndpoint: () => слух.адрес };
+    const сейчас = Date.now;
+    let сдвиг = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => сейчас() + сдвиг);
+    const учёба: string[] = [];
+    onLectureFiled((файл) => учёба.push(файл));
+    try {
+      await mkdir(path.join(папка.путь, 'История'), { recursive: true });
+      await startLecture('История', options);
+      feedLecture(речь(6), 16_000);
+      сдвиг += 40_000;
+      await vi.waitFor(() => expect(lectureInfo()?.line).toMatch(/уже не хватает 4\d с\. Включите запись на телефоне/u), { timeout: 5000 });
+      поломка.модель = "You've hit your limit";
+      await finishLecture();
+      // Пометка переживает и дописывание конспекта при следующем запуске.
+      поломка.модель = null;
+      await recoverAbandonedLectures(options, () => undefined);
+      const текст = await readFile(учёба[0] as string, 'utf8');
+      expect(текст).toContain('## Кратко');
+      expect(текст).toMatch(/> \[!warning\] В записи не хватает 4\d с/u);
+    } finally {
+      vi.restoreAllMocks();
+      await слух.закрыть();
+    }
+  });
+
   it('кончился лимит подписки: «готов» не говорится, учёба не заготавливается; следующий запуск дописывает', async () => {
     папка.путь = await mkdtemp(path.join(tmpdir(), 'jarvis-lecture-limit-'));
     const слух = await поддельныйСлух();

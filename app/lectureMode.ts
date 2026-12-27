@@ -31,7 +31,7 @@
  */
 
 import { existsSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { appendFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { shell } from 'electron';
@@ -514,6 +514,7 @@ async function начатьЛекцию(subject: string | undefined, options: Le
       : {}),
   };
   идёт = лекция.value;
+  if (идёт.пропуск) следитьЗаЗвуком(идёт, идёт.пропуск);
   оповестить();
   console.log(
     `[jarvis:lecture] конспект начат${vault ? ' в хранилище Obsidian' : ' в папке результатов (Obsidian не найден)'}; ` +
@@ -548,14 +549,26 @@ async function начатьЛекцию(subject: string | undefined, options: Le
 export function feedLecture(samples: Float32Array, sampleRate: number): void {
   if (!идёт) return;
   идёт.recorder.push(samples, sampleRate);
-  const потеря = идёт.пропуск?.take(samples.length / sampleRate) ?? null;
-  if (потеря === null) return;
-  console.error(`[jarvis:lecture] звук теряется: не дошло ${Math.round(потеря)} с`);
-  идёт.строка = tr(
-    `Часть звука с микрофона теряется (уже ${минут(потеря)}). Включите запись на телефоне — потом отдайте её мне кнопкой «Из файла…».`,
-    `Some of the microphone sound is being lost (${минут(потеря)} so far). Record on your phone too — then give me the file with "From a file…".`,
-  );
-  оповестить();
+  идёт.пропуск?.take(samples.length / sampleRate);
+}
+
+/** Пока лекция идёт, принятый звук сверяется с часами. */
+function следитьЗаЗвуком(л: Лекция, пропуск: AudioGap): void {
+  const часы = setInterval(() => {
+    if (идёт !== л) {
+      clearInterval(часы);
+      return;
+    }
+    const потеря = пропуск.news();
+    if (потеря === null) return;
+    console.error(`[jarvis:lecture] звук теряется: не дошло ${Math.round(потеря)} с`);
+    л.строка = tr(
+      `Звук с микрофона доходит не весь: уже не хватает ${минут(потеря)}. Включите запись на телефоне — потом отдайте её мне кнопкой «Из файла…».`,
+      `Not all of the microphone sound is arriving: ${минут(потеря)} missing so far. Record on your phone too — then give me the file with "From a file…".`,
+    );
+    оповестить();
+  }, 2_000);
+  часы.unref?.();
 }
 
 /**
@@ -588,7 +601,7 @@ export function onLectureFiled(handler: ((notesFile: string) => void) | null): v
 
 function минут(секунд: number): string {
   const мин = Math.round(секунд / 60);
-  return мин >= 1 ? tr(`${мин} мин`, `${мин} min`) : tr(`${Math.round(секунд)} с`, `${Math.round(секунд)} s`);
+  return секунд >= 90 ? tr(`${мин} мин`, `${мин} min`) : tr(`${Math.round(секунд)} с`, `${Math.round(секунд)} s`);
 }
 
 /** Чего не хватает конспекту — словами для человека, с причиной от модели. */
@@ -643,6 +656,11 @@ async function разложить(
             ` ${минут(неДошло)} are missing from the recording: not all of the microphone sound arrived. If you recorded on your phone, give me the file with "From a file…".`,
           )
         : '');
+    // Сообщение на плашке уходит через секунды, а дыру в записи человек найдёт перед экзаменом.
+    if (потерян) {
+      await appendFile(место.notesFile, `\n> [!warning]${потерян}\n`, 'utf8').catch((error: unknown) =>
+        console.error(`[jarvis:lecture] пометка о потере звука не записана: ${error instanceof Error ? error.message : String(error)}`));
+    }
     if (lectureIncomplete(итог)) {
       // «Конспект готов» здесь было бы неправдой: лимит подписки кончился или
       // распознавание упало — записано всё, а дописано не всё. Учёба по такому

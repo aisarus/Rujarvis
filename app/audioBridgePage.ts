@@ -472,6 +472,11 @@ async function stopCapture() {
   resetBuffer();
 }
 
+// Пока микрофон брали, лекция могла кончиться — тогда отпустить его больше некому.
+async function releaseIfIdle() {
+  if (!ambient && !pushing && !lecture) await stopCapture();
+}
+
 async function restartCapture(reason) {
   if (restarting) return;
   restarting = true;
@@ -482,6 +487,7 @@ async function restartCapture(reason) {
     lastAudioAt = Date.now();
     lastComplaintAt = 0;
     ipcRenderer.send(CH.error, 'микрофон взят заново: ' + reason);
+    await releaseIfIdle();
   } catch (error) {
     const now = Date.now();
     if (now - lastComplaintAt >= COMPLAIN_EVERY_MS) {
@@ -610,7 +616,7 @@ ipcRenderer.on(CH.lecture, async (_event, payload) => {
   // Обработка задаётся при взятии микрофона — берём его заново с нужной.
   if (audioContext) await restartCapture(on ? 'режим лекции' : 'лекция кончилась');
   else if (on) {
-    try { await ensureCapture(); } catch (error) { ipcRenderer.send(CH.error, String((error && error.message) || error)); }
+    try { await ensureCapture(); await releaseIfIdle(); } catch (error) { ipcRenderer.send(CH.error, String((error && error.message) || error)); }
   }
 });
 

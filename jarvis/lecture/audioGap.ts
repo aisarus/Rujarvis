@@ -5,18 +5,29 @@
 
 /** Меньше — это запуск микрофона, смена наушников и ход часов звуковой карты. */
 const ЗАМЕТНО_СЕК = 5;
+/** Столько ждём самый первый звук: микрофон поднимается, macOS спрашивает доступ. */
+const ПЕРВЫЙ_ЗВУК_СЕК = 15;
 /** Во время лекции повторяем, только когда потеря выросла на столько. */
-const СКАЗАТЬ_СНОВА_СЕК = 60;
+const СКАЗАТЬ_СНОВА_СЕК = 10;
 
 export class AudioGap {
   private начало: number | null = null;
   private принято = 0;
   private сказано = 0;
 
-  /** Пришёл звук. Число — потеря, о которой пора сказать; null — говорить не о чем. */
-  take(seconds: number, now: number = Date.now()): number | null {
-    this.начало ??= now - seconds * 1000;
+  constructor(private readonly создан: number = Date.now()) {}
+
+  take(seconds: number, now: number = Date.now()): void {
+    const опоздал = now - this.создан > ПЕРВЫЙ_ЗВУК_СЕК * 1000;
+    this.начало ??= опоздал ? this.создан : now - seconds * 1000;
     this.принято += seconds;
+  }
+
+  /**
+   * Потеря, о которой пора сказать; null — говорить не о чем. Спрашивать по
+   * часам, а не по приходу звука: пропал совсем — прихода не будет.
+   */
+  news(now: number = Date.now()): number | null {
     const потеря = this.missing(now);
     if (потеря === 0 || (this.сказано > 0 && потеря < this.сказано + СКАЗАТЬ_СНОВА_СЕК)) return null;
     this.сказано = потеря;
@@ -25,7 +36,10 @@ export class AudioGap {
 
   /** Секунд не хватает к этому моменту; незаметное — 0. */
   missing(now: number = Date.now()): number {
-    if (this.начало === null) return 0;
+    if (this.начало === null) {
+      const ждём = (now - this.создан) / 1000;
+      return ждём >= ПЕРВЫЙ_ЗВУК_СЕК ? ждём : 0;
+    }
     const потеря = (now - this.начало) / 1000 - this.принято;
     return потеря >= ЗАМЕТНО_СЕК ? потеря : 0;
   }
