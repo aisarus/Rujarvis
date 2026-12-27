@@ -287,7 +287,9 @@ async function поднятьСлух(options: LectureStartOptions, язык: st
         ),
       );
     }
-    return createGpuTranscriber({ endpoint, language: язык, timeoutMs: 120_000, withConfidence: true }).transcribe(samples, sampleRate);
+    // Срок щедрый: брошенный запрос сервер всё равно досчитывает, и на медленной
+    // машине следующие куски ждали бы его и срывались один за другим.
+    return createGpuTranscriber({ endpoint, language: язык, timeoutMs: 600_000, withConfidence: true }).transcribe(samples, sampleRate);
   };
   const слух: Слух = {
     модель,
