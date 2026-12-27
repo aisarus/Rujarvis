@@ -65,7 +65,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('ru', 'en')]
-    [string] $Language = 'ru',
+    [string] $Language,
     [string] $InstallRoot = (Join-Path $env:LOCALAPPDATA 'Rujarvis'),
     [string] $Branch = '',
     [ValidatePattern('^(v\d+\.\d+\.\d+)?$')]
@@ -991,7 +991,9 @@ try {
     Write-Ok 'Приложение собрано.'
 
     Write-Step ($(if ($NotesOnly) { 'Настраиваю вариант «только конспекты»' } else { 'Скачиваю модели речи' }))
-    $setupArgs = @('jarvis:setup', '--', '--language', $Language, '--edition', $Edition)
+    $setupArgs = @('jarvis:setup', '--', '--edition', $Edition)
+    # Не назван — не передаём: обновление не должно менять язык из настроек.
+    if ($Language) { $setupArgs += @('--language', $Language) }
     if ($WhisperModel) { $setupArgs += @('--model', $WhisperModel) }
     Invoke-Checked -FilePath 'pnpm' -Arguments $setupArgs -What 'jarvis:setup'
 

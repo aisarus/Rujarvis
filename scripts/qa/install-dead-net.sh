@@ -26,11 +26,13 @@ fail() { echo "НЕ ПРОШЛО: $1"; echo '--- конец журнала ус�
 
 tree() { local child; for child in $(pgrep -P "$1"); do tree "$child"; done; echo "$1"; }
 
-# $1 — строка журнала, после которой ломаем; $2 — через сколько секунд; $3 — net или close
+# $1 — строка журнала, после которой ломаем; $2 — через сколько секунд; $3 — net, close или ctrl-c
 attempt() {
   local pid start code
   : > "$log"
-  bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en --codex --no-launch >"$log" 2>&1 </dev/null &
+  # Своя группа процессов и живой SIGINT — как у команды в окне Терминала.
+  /usr/bin/python3 -c 'import os, signal, sys; os.setsid(); signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+    bash "$repo/install.sh" --branch "$branch" --notes --lecture-language en --codex --no-launch >"$log" 2>&1 </dev/null &
   pid=$!
   start=$SECONDS
   until grep -q "$1" "$log"; do
@@ -44,6 +46,19 @@ attempt() {
     kill -9 $(tree "$pid") 2>/dev/null
     wait "$pid" 2>/dev/null
     echo "прошло: окно закрыто посреди шага «$1»"
+    return 0
+  fi
+  if [ "$3" = ctrl-c ]; then
+    kill -INT -- "-$pid"
+    start=$SECONDS
+    while kill -0 "$pid" 2>/dev/null; do
+      [ $((SECONDS - start)) -lt 30 ] || { kill -9 $(tree "$pid"); fail "Ctrl+C на шаге «$1» установку не остановил"; }
+      sleep 0.5
+    done
+    wait "$pid"; code=$?
+    [ "$code" -eq 130 ] || fail "после Ctrl+C на шаге «$1» код $code"
+    grep -q 'Установка прервана' "$log" || fail 'после Ctrl+C не сказано, как продолжить'
+    echo "прошло: Ctrl+C на шаге «$1» — остановка через $((SECONDS - start)) с"
     return 0
   fi
   touch "$dead"
@@ -64,6 +79,7 @@ attempt 'Получаю исходники' 0.5 net
 attempt 'Скачиваю Node.js' 2 net
 attempt 'Ставлю зависимости и собираю' 4 close
 attempt 'Ставлю зависимости и собираю' 6 net
+attempt 'Ставлю Codex' 2 ctrl-c
 attempt 'Ставлю Codex' 2 net
 attempt 'Распознавание лекций' 12 net
 

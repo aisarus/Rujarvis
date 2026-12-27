@@ -50,7 +50,7 @@ check 'мажор из одного числа' "$([ "$(major_of '24')" = '24' ]
 
 # --- разбор ключей -----------------------------------------------------------
 
-check 'по умолчанию русский' "$([ "$LANGUAGE" = 'ru' ] && printf 'да')"
+check 'язык не назван — обновление его не меняет' "$([ -z "$LANGUAGE" ] && grep -qF -- '${LANGUAGE:+--language "$LANGUAGE"} --edition' "$SCRIPT" && printf 'да')"
 # Без ключей ставится последний выпуск: ни ветка, ни выпуск не названы.
 check 'по умолчанию — выпуск, ветка не задана' "$([ -z "$BRANCH" ] && [ -z "$VERSION" ] && printf 'да')"
 check 'по умолчанию без автозапуска' "$([ "$AUTOSTART" = '0' ] && printf 'да')"
@@ -147,7 +147,7 @@ check 'вариант берётся из прежней установки' \
 rm -rf "$probe_root"
 
 check 'вариант доходит до jarvis:setup' \
-  "$(grep -q 'jarvis:setup -- --language "$LANGUAGE" --edition "$EDITION"' "$SCRIPT" && printf 'да')"
+  "$(grep -qF -- '"$LANGUAGE"} --edition "$EDITION"' "$SCRIPT" && printf 'да')"
 
 # --- правила, которые стоили живых прогонов ----------------------------------
 #

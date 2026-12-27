@@ -10,7 +10,8 @@
 # действительно нечего.
 #
 # Ключи:
-#   --language ru|en        язык голоса и интерфейса (по умолчанию ru)
+#   --language ru|en        язык голоса и интерфейса (новая установка — ru,
+#                           обновление — как в настройках)
 #   --version <выпуск>      какой выпуск ставить: тег вида v0.3.0 (по умолчанию — последний)
 #   --branch <ветка>        ветка для разработки и проб: ставится её вершина, а не выпуск
 #   --whisper-model <имя>   модель распознавания
@@ -36,7 +37,7 @@ NODE_VERSION="24.24.0"
 NODE_SHA256_ARM64="a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"
 NODE_SHA256_X64="584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272"
 
-LANGUAGE="ru"
+LANGUAGE=""
 BRANCH=""
 VERSION=""
 WHISPER_MODEL=""
@@ -259,7 +260,8 @@ usage() {
   cat <<'HELP'
 Установка Rujarvis на macOS.
 
-  --language ru|en        язык голоса и интерфейса (по умолчанию ru)
+  --language ru|en        язык голоса и интерфейса (новая установка — ru,
+                          обновление — как в настройках)
   --version <выпуск>      какой выпуск ставить: тег вида v0.3.0 (по умолчанию — последний)
   --branch <ветка>        ветка для разработки и проб: ставится её вершина, а не выпуск
   --whisper-model <имя>   модель распознавания
@@ -293,7 +295,7 @@ parse_args() {
   done
 
   case "$LANGUAGE" in
-    ru|en) ;;
+    ''|ru|en) ;;
     *) die "Язык должен быть ru или en, а не «$LANGUAGE»." ;;
   esac
 
@@ -418,6 +420,8 @@ fi
 # выполнить хоть что-то из неё.
 main() {
 parse_args "$@"
+# Без ловушки Ctrl+C прерывал только текущую программу, а установка шла дальше.
+trap 'printf "\n"; warn "Установка прервана. Чтобы продолжить, запустите ту же команду ещё раз."; exit 130' INT
 [ -n "$EDITION" ] || EDITION="$(edition_from_settings)"
 
 printf '\n  %sRujarvis%s\n' "$C_STEP" "$C_OFF"
@@ -720,10 +724,10 @@ fi
 
 if [ "$EDITION" = "notes" ]; then step 'Настраиваю вариант «только конспекты»'; else step 'Скачиваю модели речи'; fi
 if [ -n "$WHISPER_MODEL" ]; then
-  ( cd "$SOURCE_DIR" && pnpm jarvis:setup -- --language "$LANGUAGE" --edition "$EDITION" --model "$WHISPER_MODEL" ) \
+  ( cd "$SOURCE_DIR" && pnpm jarvis:setup -- ${LANGUAGE:+--language "$LANGUAGE"} --edition "$EDITION" --model "$WHISPER_MODEL" ) \
     || die_step 'jarvis:setup'
 else
-  ( cd "$SOURCE_DIR" && pnpm jarvis:setup -- --language "$LANGUAGE" --edition "$EDITION" ) \
+  ( cd "$SOURCE_DIR" && pnpm jarvis:setup -- ${LANGUAGE:+--language "$LANGUAGE"} --edition "$EDITION" ) \
     || die_step 'jarvis:setup'
 fi
 
