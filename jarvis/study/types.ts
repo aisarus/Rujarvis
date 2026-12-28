@@ -97,7 +97,7 @@ export interface LectureBank {
 
 /** Вид свидетельства знания — как в Lamdan. */
 export type EvidenceKind = 'recognition' | 'recall' | 'explanation' | 'application';
-export type EvidenceSource = 'quiz' | 'exam' | 'card' | 'open' | 'task';
+export type EvidenceSource = 'quiz' | 'exam' | 'card' | 'open' | 'task' | 'lesson';
 
 export interface EvidenceEvent {
   id: string;

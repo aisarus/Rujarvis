@@ -73,9 +73,14 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
+    "katex": "0.19.4",
     "mathjs": "15.3.0",
+    "perfect-freehand": "1.2.3",
     "playwright": "1.56.1",
+    "rough-notation": "0.5.1",
+    "roughjs": "4.6.6",
     "sherpa-onnx": "1.12.29",
+    "sherpa-onnx-node": "1.13.8",
     "tar-stream": "3.1.8",
     "unbzip2-stream": "1.4.3",
     "zod": "4.1.12"

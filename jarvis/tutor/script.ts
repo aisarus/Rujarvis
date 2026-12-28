@@ -73,6 +73,8 @@ export type ControlOp =
   | { op: 'quiz'; key: string }
   | { op: 'answer'; value: string }
   | { op: 'grade'; verdict: 'correct' | 'partial' | 'wrong'; why: string }
+  /** Обвести строку, написанную рукой ученика: номера строк стоят на доске. */
+  | { op: 'spot'; line: number }
   | { op: 'step'; id: string }
   | { op: 'card'; front: string; back: string }
   | { op: 'end'; summary: string };
@@ -216,6 +218,11 @@ export function parseOp(name: string, rest: string): ScriptOp {
       const verdict = parts[0];
       if (verdict !== 'correct' && verdict !== 'partial' && verdict !== 'wrong') throw new Error(`непонятный вердикт «${parts[0] ?? ''}»`);
       return { op: 'grade', verdict, why: parts.slice(1).join(' | ') };
+    }
+    case 'spot': {
+      const line = Number.parseInt(body, 10);
+      if (!(line >= 1)) throw new Error('нет номера строки ученика');
+      return { op: 'spot', line };
     }
     case 'step':
       return { op: 'step', id: need(body, 'нет имени шага') };

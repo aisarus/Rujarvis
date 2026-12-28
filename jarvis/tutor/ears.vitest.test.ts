@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+
+import { EAR_FRAME, Ears, heardText, isBackchannel, looksFinished } from './ears';
+
+const FRAME = new Float32Array(EAR_FRAME);
+const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
+
+/** Прогнать по 32 мс: речь или тишина столько миллисекунд. */
+function room(texts: string[], tutor = { speaking: false, asking: false }, turnEnd?: () => Promise<number | null>) {
+  const log: string[] = [];
+  let ms = 0;
+  const ears = new Ears({
+    transcribe: async () => texts.shift() ?? '',
+    turnEnd,
+    tutor: () => tutor,
+    isEcho: (t) => t.includes('эхо'),
+    onListening: () => undefined,
+    onHush: () => log.push(`придержал ${ms}`),
+    onFalseAlarm: () => log.push('показалось'),
+    onPhrase: (text, i) => log.push(`${text}${i.interrupted ? ' (перебил)' : ''} @${Math.round(i.waitedMs)}`),
+  });
+  const run = async (speech: boolean, length: number): Promise<void> => {
+    for (let t = 0; t < length; t += 32) {
+      ms += 32;
+      ears.frame(FRAME, speech);
+      await tick();
+    }
+  };
+  return { log, run, ears };
+}
+
+describe('когда ученик договорил', () => {
+  it('законченная фраза уходит быстро', async () => {
+    const r = room(['Медиана равна пяти.']);
+    await r.run(true, 1200);
+    await r.run(false, 700);
+    expect(r.log).toEqual(['Медиана равна пяти. @608']);
+  });
+  it('на полуслове ждём, а продолжение приклеивается', async () => {
+    const r = room(['Ну я сложил и', 'Ну я сложил и поделил на три.']);
+    await r.run(true, 900);
+    await r.run(false, 1500);
+    expect(r.log).toEqual([]);
+    await r.run(true, 900);
+    await r.run(false, 700);
+    expect(r.log).toEqual(['Ну я сложил и поделил на три. @608']);
+  });
+  it('модель конца реплики торопит и придерживает', async () => {
+    const quick = room(['наверное пять'], undefined, async () => 0.95);
+    await quick.run(true, 600);
+    await quick.run(false, 520);
+    expect(quick.log).toEqual(['наверное пять @480']);
+    const patient = room(['наверное пять'], undefined, async () => 0.1);
+    await patient.run(true, 600);
+    await patient.run(false, 1200);
+    expect(patient.log).toEqual([]);
+  });
+  it('щелчок короче слова фразой не становится, шум без слов — тоже', async () => {
+    const r = room(['[музыка]']);
+    await r.run(true, 64);
+    await r.run(false, 700);
+    await r.run(true, 600);
+    await r.run(false, 700);
+    expect(r.log).toEqual([]);
+  });
+});
+
+describe('поверх репетитора', () => {
+  const speaking = { speaking: true, asking: false };
+  it('заговорил — голос придержан за четверть секунды, фраза дошла', async () => {
+    const r = room(['Подожди, а почему делим?'], speaking);
+    await r.run(true, 1200);
+    await r.run(false, 700);
+    expect(r.log).toEqual(['придержал 224', 'Подожди, а почему делим? (перебил) @608']);
+  });
+  it.each([['угу'], ['Да, понятно.'], ['[кашель]'], ['это эхо из колонок'], ['Субтитры сделал DimaTorzok']])('%s — показалось, репетитор продолжает', async (text) => {
+    const r = room([text], speaking);
+    await r.run(true, 400);
+    await r.run(false, 500);
+    expect(r.log).toEqual(['придержал 224', 'показалось']);
+  });
+  it('«да» на вопрос репетитора — ответ, а не поддакивание', async () => {
+    const r = room(['Да.'], { speaking: true, asking: true });
+    await r.run(true, 300);
+    await r.run(false, 700);
+    expect(r.log.at(-1)).toBe('Да. (перебил) @608');
+  });
+  it('«стоп» — самым коротким путём', async () => {
+    const r = room(['Стоп'], speaking);
+    await r.run(true, 400);
+    await r.run(false, 400);
+    expect(r.log.at(-1)).toBe('Стоп (перебил) @352');
+  });
+});
+
+describe('слова', () => {
+  it('законченность', () => {
+    expect(['Пять.', 'пять', 'я думаю, что', 'ну...', 'потому что'].map(looksFinished)).toEqual(['yes', 'unsure', 'no', 'no', 'no']);
+  });
+  it('поддакивание', () => {
+    expect(['Угу', 'да, понятно', 'ок', 'да, но почему', 'пять'].map(isBackchannel)).toEqual([true, true, true, false, false]);
+  });
+  it('цифры остаются, шум уходит', () => {
+    expect(['22,86', '5', ' (смеётся) ', '♪♪', 'Продолжение следует...', 'Ответ [вздох] три'].map(heardText)).toEqual(['22,86', '5', '', '', '', 'Ответ три']);
+  });
+});

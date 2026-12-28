@@ -22,6 +22,7 @@
     "scripts/probe-*.ts",
     "scripts/qa/*.ts",
     "scripts/talk-live-check.ts",
+    "scripts/tutor-live.ts",
     "scripts/проверка-*.ts",
     "scripts/dota-*.ts"
   ],

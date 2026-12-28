@@ -1,0 +1,236 @@
+/**
+ * Голос репетитора: Supertonic 3 через sherpa-onnx, в отдельном потоке.
+ *
+ * Он живее Piper, которым говорит Джарвис, но впятеро тяжелее, поэтому
+ * движок здесь настоящий (sherpa-onnx-node), а не WASM. Слабому компьютеру он
+ * не по силам: скорость меряется на каждой фразе, и если синтез не успевает
+ * за речью, урок продолжает голос Piper.
+ *
+ * Версия sherpa-onnx-node закреплена на 1.13: начиная с 2.0 из неё убран
+ * espeak-ng, и голоса Piper с ней не говорят.
+ */
+
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { Worker } from 'node:worker_threads';
+
+import { installArchive, type ModelInstallProgress } from '../voice/modelArchive';
+import type { SpeechLanguage } from './types';
+
+const PACK = 'sherpa-onnx-supertonic-3-tts-int8-2026-05-11';
+export const LIVE_VOICE = {
+  id: PACK,
+  url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${PACK}.tar.bz2`,
+  bytes: 128_774_318,
+  sha256: '82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427',
+  /** Голосов в модели; номера — как в `voice.bin`. */
+  speakers: 10,
+} as const;
+
+const FILES = { durationPredictor: 'duration_predictor.int8.onnx', textEncoder: 'text_encoder.int8.onnx', vectorEstimator: 'vector_estimator.int8.onnx', vocoder: 'vocoder.int8.onnx', ttsJson: 'tts.json', unicodeIndexer: 'unicode_indexer.bin', voiceStyle: 'voice.bin' };
+
+export function liveVoiceInstalled(installRoot: string): boolean {
+  return Object.values(FILES).every((f) => existsSync(path.join(installRoot, PACK, f)));
+}
+
+export function installLiveVoice(installRoot: string, onProgress?: (p: ModelInstallProgress) => void, signal?: AbortSignal): Promise<string> {
+  return installArchive({
+    url: LIVE_VOICE.url,
+    installRoot,
+    rootDirName: PACK,
+    expectedBytes: LIVE_VOICE.bytes,
+    sha256: LIVE_VOICE.sha256,
+    isInstalled: async () => liveVoiceInstalled(installRoot),
+    onProgress,
+    signal,
+  });
+}
+
+export interface Speech {
+  samples: Float32Array;
+  sampleRate: number;
+}
+
+export interface SayOptions {
+  language: SpeechLanguage;
+  /** 1 — обычный темп. */
+  speed?: number;
+  /** Первая фраза ответа: важнее успеть, чем отшлифовать. */
+  hurry?: boolean;
+  voice?: number;
+}
+
+export interface TutorVoice {
+  say(text: string, options: SayOptions): Promise<Speech>;
+  /** Бросить всё, что ещё не прозвучало: ученик заговорил. */
+  drop(): void;
+  dispose(): void;
+}
+
+/** Кодом-строкой: переживает сборку в один файл, как поток синтеза в `voice/tts.ts`. */
+const WORKER = `
+const { parentPort, workerData: d } = require('node:worker_threads');
+const sherpa = require(d.sherpaPath);
+const tts = new sherpa.OfflineTts({ model: { supertonic: d.files, numThreads: d.threads, debug: false, provider: 'cpu' }, maxNumSentences: 1 });
+parentPort.postMessage({ ready: true });
+let floor = 0;
+const queue = [];
+let busy = false;
+function next() {
+  const job = queue.shift();
+  if (!job) { busy = false; return; }
+  busy = true;
+  if (job.id < floor) { parentPort.postMessage({ id: job.id, dropped: true }); setImmediate(next); return; }
+  const started = Date.now();
+  try {
+    const generationConfig = new sherpa.GenerationConfig({ sid: job.sid, speed: job.speed, numSteps: job.steps, silenceScale: 0.2, extra: { lang: job.lang } });
+    // Electron запрещает внешнюю память в буферах: без этого ключа падает с «External buffers are not allowed».
+    const out = tts.generate({ text: job.text, sid: job.sid, speed: job.speed, enableExternalBuffer: false, generationConfig });
+    const samples = new Float32Array(out.samples);
+    parentPort.postMessage({ id: job.id, samples, sampleRate: out.sampleRate, ms: Date.now() - started }, [samples.buffer]);
+  } catch (error) {
+    parentPort.postMessage({ id: job.id, error: String(error && error.message || error) });
+  }
+  // Очередь чистится между фразами: «замолчи» приходит сообщением, и ему нужен оборот цикла.
+  setImmediate(next);
+}
+parentPort.on('message', (m) => {
+  if (m.floor) { floor = m.floor; return; }
+  queue.push(m);
+  if (!busy) { busy = true; setImmediate(next); }
+});
+`;
+
+/** Синтез медленнее этой доли длительности речи — компьютер не тянет. */
+const TOO_SLOW = 0.95;
+
+export interface LiveVoiceOptions {
+  installRoot: string;
+  /** Чем говорить, если живой голос не поспевает или сломался. */
+  fallback?: TutorVoice;
+  log?(line: string): void;
+}
+
+export class LiveVoice implements TutorVoice {
+  private worker: Worker | null = null;
+  private next = 0;
+  private slow = 0;
+  private broken = false;
+  private readonly waiting = new Map<number, { resolve(s: Speech): void; reject(e: Error): void; long: boolean }>();
+
+  constructor(private readonly o: LiveVoiceOptions) {}
+
+  warm(): void {
+    if (this.worker || this.broken) return;
+    const root = path.join(this.o.installRoot, PACK);
+    const find = typeof require === 'function' ? require : createRequire(import.meta.url);
+    const worker = new Worker(WORKER, {
+      eval: true,
+      workerData: {
+        sherpaPath: find.resolve('sherpa-onnx-node'),
+        files: Object.fromEntries(Object.entries(FILES).map(([k, f]) => [k, path.join(root, f)])),
+        threads: Math.max(2, Math.min(4, Math.floor(os.cpus().length / 2))),
+      },
+    });
+    this.worker = worker;
+    worker.on('message', (m: { id?: number; samples?: Float32Array; sampleRate?: number; ms?: number; error?: string; dropped?: boolean }) => {
+      if (m.id === undefined) return;
+      const waiter = this.waiting.get(m.id);
+      this.waiting.delete(m.id);
+      if (!waiter) return;
+      if (!m.samples || !m.sampleRate) {
+        waiter.reject(new Error(m.dropped ? 'брошено' : (m.error ?? 'синтез не удался')));
+        return;
+      }
+      if (waiter.long) this.judge((m.ms ?? 0) / 1000 / (m.samples.length / m.sampleRate));
+      waiter.resolve({ samples: m.samples, sampleRate: m.sampleRate });
+    });
+    const fail = (why: string): void => {
+      if (this.worker !== worker) return;
+      this.worker = null;
+      this.broken = true;
+      this.o.log?.(`живой голос отказал: ${why}`);
+      for (const w of this.waiting.values()) w.reject(new Error(why));
+      this.waiting.clear();
+    };
+    worker.on('error', (error) => fail(error.message));
+    worker.on('exit', (code) => fail(`поток вышел с кодом ${code}`));
+    worker.unref();
+  }
+
+  /** Три фразы подряд медленнее речи — дальше говорит запасной голос. */
+  private judge(ratio: number): void {
+    this.slow = ratio > TOO_SLOW ? this.slow + 1 : 0;
+    if (this.slow < 3 || !this.o.fallback) return;
+    this.o.log?.(`живой голос не поспевает (${ratio.toFixed(2)} от длительности речи) — дальше говорит запасной`);
+    this.broken = true;
+  }
+
+  async say(text: string, options: SayOptions): Promise<Speech> {
+    if (this.broken) return this.other(text, options);
+    this.warm();
+    const worker = this.worker;
+    if (!worker) return this.other(text, options);
+    const id = (this.next += 1);
+    try {
+      return await new Promise<Speech>((resolve, reject) => {
+        this.waiting.set(id, { resolve, reject, long: text.length > 30 });
+        worker.postMessage({ id, text, sid: (options.voice ?? 0) % LIVE_VOICE.speakers, speed: 1.05 * (options.speed ?? 1), steps: options.hurry ? 4 : 6, lang: options.language });
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'брошено') throw error;
+      return this.other(text, options);
+    }
+  }
+
+  private other(text: string, options: SayOptions): Promise<Speech> {
+    if (!this.o.fallback) return Promise.reject(new Error('говорить нечем'));
+    return this.o.fallback.say(text, options);
+  }
+
+  drop(): void {
+    this.worker?.postMessage({ floor: this.next + 1 });
+    this.o.fallback?.drop();
+  }
+
+  dispose(): void {
+    const worker = this.worker;
+    this.worker = null;
+    void worker?.terminate();
+    for (const w of this.waiting.values()) w.reject(new Error('брошено'));
+    this.waiting.clear();
+    this.o.fallback?.dispose();
+  }
+}
+
+/** Кусок фразы на одном языке: у иврита, латиницы и кириллицы голоса разные. */
+export interface SpeechRun {
+  text: string;
+  language: SpeechLanguage;
+}
+
+/**
+ * Фраза → куски по письменностям. Латиница внутри русской фразы остаётся с
+ * ней: «формула с x» двумя голосами звучала бы заиканием.
+ */
+export function speechRuns(text: string, main: SpeechLanguage): SpeechRun[] {
+  const runs: SpeechRun[] = [];
+  const letters = { he: (text.match(/\p{Script=Hebrew}/gu) ?? []).length, ru: (text.match(/\p{Script=Cyrillic}/gu) ?? []).length, en: (text.match(/\p{Script=Latin}/gu) ?? []).length };
+  const base: SpeechLanguage = letters.ru > 0 ? 'ru' : letters.en > 0 && letters.he === 0 ? 'en' : letters.he > 0 && letters.en === 0 ? 'he' : letters.en > 0 ? 'en' : main;
+  for (const piece of text.split(/((?:\p{Script=Hebrew}[\p{M}'"׳״-]*)+(?:[\s,.!?-]+(?:\p{Script=Hebrew}[\p{M}'"׳״-]*)+)*[.!?]?)/u)) {
+    if (!/[\p{L}\d]/u.test(piece)) {
+      const last = runs.at(-1);
+      if (last && last.language === base) last.text += piece;
+      continue;
+    }
+    runs.push({ text: piece.trim(), language: /\p{Script=Hebrew}/u.test(piece) ? 'he' : base });
+  }
+  return runs.map((r) => ({ ...r, text: r.text.trim() })).filter((r) => r.text);
+}
+
+/** Для субтитров: ударение над гласной нужно голосу, а не глазу. */
+export function withoutStress(text: string): string {
+  return text.normalize('NFD').replace(/([аеёиоуыэюяАЕЁИОУЫЭЮЯ])́/gu, '$1').normalize('NFC');
+}

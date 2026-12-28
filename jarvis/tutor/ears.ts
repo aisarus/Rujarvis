@@ -1,0 +1,207 @@
+/**
+ * Уши урока: когда ученик договорил и когда он перебивает.
+ *
+ * Два разных вопроса. «Договорил ли» — не по одной тишине: думающий человек
+ * молчит посреди фразы, и репетитор, который влез в паузу, хуже медленного.
+ * Поэтому распознавание начинается на первой короткой тишине, а ответ уходит
+ * тем раньше, чем законченнее выглядит сказанное. «Перебивает ли» — не по
+ * громкости: на подозрении голос только придерживается и продолжает с того же
+ * места, если это был кашель, «угу» или эхо из колонок.
+ *
+ * Чистая логика: звук приходит кусками по 512 отсчётов 16 кГц вместе с
+ * ответом детектора речи, время считается по отсчётам.
+ */
+
+import { matchVoiceControl } from '../voice/interrupts';
+
+export const EAR_RATE = 16_000;
+export const EAR_FRAME = 512;
+const FRAME_MS = (EAR_FRAME / EAR_RATE) * 1000;
+
+const PRE_ROLL_MS = 320;
+const START_MS = 90;
+/** Столько речи подряд поверх репетитора — придержать его. */
+const HUSH_MS = 220;
+/** Первая тишина, на которой фраза уходит в распознавание заранее. */
+const PEEK_MS = 300;
+const DONE_MS = 480;
+const UNSURE_MS = 1_000;
+const THINKING_MS = 2_300;
+const MAX_PHRASE_MS = 60_000;
+
+export interface EarsDeps {
+  transcribe(samples: Float32Array): Promise<string>;
+  /** Модель конца реплики: вероятность, что человек договорил; нечем — null. */
+  turnEnd?(samples: Float32Array): Promise<number | null>;
+  /** Говорит ли сейчас репетитор и ждёт ли он ответа на последней своей фразе. */
+  tutor(): { speaking: boolean; asking: boolean };
+  isEcho(text: string): boolean;
+  onListening(on: boolean): void;
+  onHush(): void;
+  onFalseAlarm(): void;
+  /** Ученик водит пером: ход его, сколько бы ни молчал. */
+  penBusy?(): boolean;
+  onPhrase(text: string, info: { interrupted: boolean; samples: number; waitedMs: number }): void;
+  log?(line: string): void;
+}
+
+const UNFINISHED = /(?:^|[\s,])(?:и|а|но|или|что|чтобы|если|когда|потому|потому что|то есть|значит|ну|это|эт|как|в|на|с|к|по|из|для|от|до|не|там|типа|короче|э+|эм+|м+|and|or|but|so|because|if|that|the|a|to|of|um+|uh+|like|ו|או|אבל|כי|אם|ש|של|את|אז)[\s,.…]*$/iu;
+const BACKCHANNEL = /^(?:угу|ага|да|так|ну да|ну|понятно|ясно|понял|поняла|хорошо|ок|окей|м+|мгм|точно|логично|круто|yeah|yes|yep|uh[- ]?huh|mm+|ok(?:ay)?|right|i see|got it|כן|אוקיי|אה|הבנתי)(?:[\s,.!]+(?:угу|ага|да|понятно|ясно|хорошо))*[\s.!…]*$/iu;
+
+/** Насколько законченной выглядит фраза — по тексту. */
+export function looksFinished(text: string): 'yes' | 'unsure' | 'no' {
+  const clean = text.trim();
+  if (/(?:…|\.\.\.|[,—–-])$/u.test(clean) || UNFINISHED.test(clean.replace(/[.!?]+$/u, ''))) return 'no';
+  if (/[.!?]$/u.test(clean) || matchVoiceControl(clean) !== null) return 'yes';
+  return 'unsure';
+}
+
+export function isBackchannel(text: string): boolean {
+  return BACKCHANNEL.test(text.trim());
+}
+
+/** Whisper на тишине и шуме пишет одно и то же из субтитров. */
+const PHANTOM = /субтитр|редактор|корректор|продолжение следует|спасибо за (?:просмотр|внимание)|подпис(?:ывай|ка|ь)|amara\.org|dimatorzok|thank(?:s| you) for watching|^you\.?$|תודה (?:רבה )?שצפיתם|כתוביות/iu;
+
+/** Услышанное без пометок шума; осмысленного нет — пустая строка. Цифры остаются: «22,86» — это ответ. */
+export function heardText(raw: string): string {
+  const text = raw.replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪+/gu, ' ').replace(/\s+/gu, ' ').trim();
+  if (!/[\p{L}\d]/u.test(text) || PHANTOM.test(text)) return '';
+  return text;
+}
+
+export class Ears {
+  private pre: Float32Array[] = [];
+  private phrase: Float32Array[] = [];
+  private open = false;
+  private voiced = 0;
+  private silence = 0;
+  /** Репетитор придержан, решаем — перебили его или показалось. */
+  private hushed = false;
+  private overTutor = false;
+  private peek: { version: number; text: string | null; end: number | null; voicedAt: number } | null = null;
+  private version = 0;
+
+  constructor(private readonly d: EarsDeps) {}
+
+  get listening(): boolean {
+    return this.open;
+  }
+
+  frame(samples: Float32Array, speech: boolean): void {
+    if (!this.open) {
+      this.pre.push(samples);
+      while (this.pre.length * FRAME_MS > PRE_ROLL_MS) this.pre.shift();
+      this.voiced = speech ? this.voiced + FRAME_MS : 0;
+      const tutor = this.d.tutor();
+      if (this.voiced < (tutor.speaking ? HUSH_MS : START_MS)) return;
+      this.open = true;
+      this.overTutor = tutor.speaking;
+      this.silence = 0;
+      this.phrase = this.pre;
+      this.pre = [];
+      if (tutor.speaking) {
+        this.hushed = true;
+        this.d.onHush();
+      }
+      this.d.onListening(true);
+      return;
+    }
+
+    this.phrase.push(samples);
+    if (speech) {
+      this.voiced += FRAME_MS;
+      this.silence = 0;
+      // Заговорил снова — заранее распознанное устарело.
+      if (this.peek && this.voiced - this.peek.voicedAt > FRAME_MS * 2) this.peek = null;
+      if (this.phrase.length * FRAME_MS >= MAX_PHRASE_MS) this.finish('длинная фраза');
+      return;
+    }
+    this.silence += FRAME_MS;
+    if (this.silence >= PEEK_MS && !this.peek) this.look();
+    if (this.peek?.text && !this.hushed && this.d.penBusy?.()) return;
+    if (this.peek && this.peek.text !== null && this.silence >= this.patience(this.peek.text, this.peek.end)) this.finish();
+  }
+
+  /** Сколько тишины ждать после такой фразы. */
+  private patience(text: string, end: number | null): number {
+    if (!text) return PEEK_MS;
+    const looks = looksFinished(text);
+    if (matchVoiceControl(text) !== null) return PEEK_MS;
+    if (looks === 'no') return end !== null && end > 0.85 ? UNSURE_MS : THINKING_MS;
+    if (end !== null) {
+      if (end >= 0.6) return DONE_MS;
+      return end < 0.25 ? THINKING_MS * 0.7 : UNSURE_MS;
+    }
+    return looks === 'yes' ? DONE_MS * 1.25 : UNSURE_MS;
+  }
+
+  private look(): void {
+    const version = ++this.version;
+    const peek = { version, text: null as string | null, end: null as number | null, voicedAt: this.voiced };
+    this.peek = peek;
+    const audio = this.sound();
+    const end = this.d.turnEnd ? this.d.turnEnd(audio).catch(() => null) : Promise.resolve(null);
+    void Promise.all([this.d.transcribe(audio), end])
+      .then(([text, probability]) => {
+        if (this.peek !== peek) return;
+        peek.text = heardText(text);
+        peek.end = probability;
+        // Придержали репетитора зря — вернуть его сразу, не дожидаясь конца тишины.
+        if (this.hushed && this.isNothing(peek.text)) this.finish();
+      })
+      .catch((error: unknown) => {
+        this.d.log?.(`не расслышал: ${error instanceof Error ? error.message : String(error)}`);
+        if (this.peek === peek) peek.text = '';
+      });
+  }
+
+  private isNothing(text: string): boolean {
+    if (!text) return true;
+    if (matchVoiceControl(text) !== null) return false;
+    if (this.overTutor && this.d.isEcho(text)) return true;
+    return this.overTutor && !this.d.tutor().asking && isBackchannel(text);
+  }
+
+  private sound(): Float32Array {
+    const out = new Float32Array(this.phrase.length * EAR_FRAME);
+    this.phrase.forEach((f, i) => out.set(f, i * EAR_FRAME));
+    return out;
+  }
+
+  private finish(why?: string): void {
+    const text = this.peek?.text ?? null;
+    const samples = this.phrase.length * EAR_FRAME;
+    const { hushed, overTutor, silence } = this;
+    const audio = text === null ? this.sound() : null;
+    this.reset();
+    if (audio) {
+      // Фраза упёрлась в предел раньше тишины: распознаётся как есть.
+      this.d.log?.(why ?? 'фраза закрыта без распознанного');
+      void this.d.transcribe(audio).then((raw) => {
+        const heard = heardText(raw);
+        if (heard) this.d.onPhrase(heard, { interrupted: overTutor, samples, waitedMs: silence });
+        else if (hushed) this.d.onFalseAlarm();
+      }, () => hushed && this.d.onFalseAlarm());
+      return;
+    }
+    const nothing = !text || (matchVoiceControl(text) === null && overTutor && (this.d.isEcho(text) || (!this.d.tutor().asking && isBackchannel(text))));
+    if (nothing) {
+      if (hushed) this.d.onFalseAlarm();
+      return;
+    }
+    this.d.onPhrase(text, { interrupted: overTutor, samples, waitedMs: silence });
+  }
+
+  reset(): void {
+    if (this.open) this.d.onListening(false);
+    this.open = false;
+    this.hushed = false;
+    this.overTutor = false;
+    this.voiced = 0;
+    this.silence = 0;
+    this.phrase = [];
+    this.pre = [];
+    this.peek = null;
+  }
+}
