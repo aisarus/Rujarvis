@@ -73,6 +73,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
+    "mathjs": "15.3.0",
     "playwright": "1.56.1",
     "sherpa-onnx": "1.12.29",
     "tar-stream": "3.1.8",
