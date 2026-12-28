@@ -12,6 +12,7 @@ import type { LessonPlan, LessonRecord } from './types';
 
 /** Урок, к которому не вернулись за это время, продолжать не предлагаем: проще начать новый. */
 const RESUME_WITHIN_MS = 14 * 24 * 60 * 60 * 1000;
+const MAX_PICTURE = 8 * 1024 * 1024;
 
 export class LessonStore {
   constructor(readonly root: string) {}
@@ -36,6 +37,29 @@ export class LessonStore {
     } catch {
       return null;
     }
+  }
+
+  private pictureDir(id: string): string {
+    return path.join(path.dirname(this.file(id)), 'pictures', id);
+  }
+
+  /** Вставленная учеником картинка — отдельным файлом: сам урок переписывается после каждого штриха. */
+  savePicture(id: string, picture: string, bytes: Uint8Array): void {
+    if (!/^[\w-]{1,64}$/u.test(picture)) throw new Error('непонятный номер картинки');
+    if (bytes.byteLength > MAX_PICTURE) return;
+    const dir = this.pictureDir(id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, `${picture}.webp`), bytes);
+  }
+
+  pictures(id: string): Record<string, string> {
+    const dir = this.pictureDir(id);
+    if (!existsSync(dir)) return {};
+    return Object.fromEntries(
+      readdirSync(dir)
+        .filter((f) => f.endsWith('.webp'))
+        .map((f) => [f.slice(0, -5), `data:image/webp;base64,${readFileSync(path.join(dir, f)).toString('base64')}`]),
+    );
   }
 
   /** Все уроки, свежие первыми. Испорченный файл пропускается. */

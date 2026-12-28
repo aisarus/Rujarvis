@@ -38,21 +38,46 @@ export interface TaskCard {
   options?: Array<{ text: string; translation?: string }>;
 }
 
-export type BoardItem =
-  | { id: string; op: Exclude<BoardOp, { op: 'plot' } | { op: 'page' }> }
-  | { id: string; op: { op: 'plot'; view: PlotView } }
-  | { id: string; op: { op: 'task'; card: TaskCard; verdict?: Verdict; given?: string } };
+/** `y` — высота на листе: ученик писал рядом, и после возврата всё должно лечь туда же. */
+export type BoardItem = { id: string; y?: number } & (
+  | { op: Exclude<BoardOp, { op: 'plot' } | { op: 'page' }> }
+  | { op: { op: 'plot'; view: PlotView } }
+  | { op: { op: 'task'; card: TaskCard; verdict?: Verdict; given?: string } }
+);
 
 export interface BoardPage {
   title: string;
   items: BoardItem[];
   /** Чернила ученика: штрихи в долях ширины доски, чтобы пережить другой размер окна. */
   ink: InkStroke[];
+  /** Что ученик поставил на лист сам: надписи, фигуры, таблицы, картинки. */
+  things: SheetThing[];
+}
+
+/** Вещь на листе. Место и размер — в единицах листа (1000 в ширину); у линии `w` и `h` бывают отрицательными. */
+export type SheetThing = { id: string; x: number; y: number; w: number; h: number } & (
+  | { kind: 'text'; html: string; size: number; color: string; font: ThingFont }
+  | { kind: 'table'; cells: string[][]; size: number; color: string; font: ThingFont }
+  | { kind: 'shape'; shape: 'line' | 'arrow' | 'rect' | 'ellipse'; color: string; width: number; fill: boolean }
+  | { kind: 'image'; picture: string }
+);
+
+export type ThingFont = 'print' | 'hand' | 'code';
+
+/** Что ученик изменил на листе. */
+export type SheetChange = Pick<BoardPage, 'title' | 'ink' | 'things'>;
+
+/** Доска глазами репетитора: снимок, если есть на что смотреть, и всё напечатанное словами. */
+export interface SheetLook {
+  png: Buffer | null;
+  text: string;
 }
 
 export interface InkStroke {
   color: string;
   size: number;
+  /** Маркер: широкий и прозрачный, строкой решения не считается. */
+  marker?: true;
   /** x, y, нажим — подряд. */
   points: number[];
 }

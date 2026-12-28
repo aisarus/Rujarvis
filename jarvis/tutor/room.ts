@@ -12,7 +12,7 @@ import { Ears } from './ears';
 import type { Lesson, StudentTurn } from './lesson';
 import { roomCommand, type RoomCommand } from './roomCommands';
 import type { SpeechDetector } from './vad';
-import type { RoomEvent, SpeechLanguage } from './types';
+import type { RoomEvent, SheetChange, SheetLook, SpeechLanguage } from './types';
 import { speechRuns, withoutStress, type Speech, type TutorVoice } from './voice';
 
 export type RoomMessage =
@@ -37,7 +37,7 @@ export interface RoomDeps {
   turnEnd?(samples: Float32Array): Promise<number | null>;
   detector?: SpeechDetector;
   send(message: RoomMessage): void;
-  snapshot(): Promise<Buffer | null>;
+  snapshot(): Promise<SheetLook | null>;
   log?(line: string): void;
   now?(): number;
 }
@@ -61,6 +61,8 @@ export class Room {
   private penAt = 0;
   private penDown = false;
   private muted = false;
+  /** Идёт запись лекции: ни слушать, ни звучать нельзя. */
+  private quiet = false;
   private saidAt: number | null = null;
   /** Из чего сложилась задержка ответа: без этого «медленно» не починить. */
   private stages: string[] = [];
@@ -121,7 +123,7 @@ export class Room {
   private async speak(turn: number, n: number, text: string): Promise<void> {
     const { voice } = this.d;
     const silent = (): void => this.d.send({ type: 'silent', turn, n });
-    if (!voice) {
+    if (!voice || this.quiet) {
       silent();
       return;
     }
@@ -143,11 +145,25 @@ export class Room {
     }
   }
 
+  get hears(): boolean {
+    return this.ears !== null;
+  }
+
+  setQuiet(on: boolean): void {
+    if (this.quiet === on) return;
+    this.quiet = on;
+    if (on) {
+      this.ears?.reset();
+      this.cut();
+      this.lesson.interrupt();
+    }
+  }
+
   // ——— От страницы к уроку ———
 
   /** Кусок микрофона: 512 отсчётов, 16 кГц. */
   mic(frame: Float32Array): void {
-    if (!this.ears || !this.d.detector || this.muted || this.closed) return;
+    if (!this.ears || !this.d.detector || this.muted || this.quiet || this.closed) return;
     this.ears.frame(frame, this.d.detector.speech(frame));
   }
 
@@ -161,8 +177,8 @@ export class Room {
   }
 
   /** Страница дошла до строки ленты. */
-  played(turn: number, n: number, kind: 'say' | 'draw'): void {
-    this.lesson.played(turn, n);
+  played(turn: number, n: number, kind: 'say' | 'draw', y?: number): void {
+    this.lesson.played(turn, n, y);
     if (kind !== 'say') return;
     const line = this.lastTurn.find((l) => l.n === n);
     if (line && turn === this.turn) {
@@ -187,6 +203,13 @@ export class Room {
     this.penDown = down;
     this.penAt = this.now();
     if (down) this.inkDirty = true;
+  }
+
+  /** Ученик что-то поменял на листе. Пока он печатает там, тишина — это ещё не конец его хода. */
+  sheet(page: number, change: SheetChange): void {
+    this.inkDirty = true;
+    this.penAt = this.now();
+    this.lesson.sheet(page, change);
   }
 
   /** Набранное на клавиатуре. */
@@ -299,7 +322,7 @@ export class Room {
   private async student(turn: StudentTurn): Promise<void> {
     this.cut();
     this.lesson.interrupt();
-    let board: Buffer | undefined;
+    let board: SheetLook | undefined;
     if (this.inkDirty) {
       this.inkDirty = false;
       board = (await this.d.snapshot().catch(() => null)) ?? undefined;

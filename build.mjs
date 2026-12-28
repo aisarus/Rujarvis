@@ -22,7 +22,7 @@ const common = {
   logOverride: { 'empty-import-meta': 'silent' },
   // Нативное и тяжёлое не упаковывается: sherpa-onnx грузит WASM рядом с
   // собой, playwright тянет браузеры, electron даёт сама среда.
-  external: ['electron', 'sherpa-onnx', 'playwright', 'playwright-core'],
+  external: ['electron', 'sherpa-onnx', 'sherpa-onnx-node', 'playwright', 'playwright-core'],
 };
 
 await Promise.all([
@@ -30,6 +30,22 @@ await Promise.all([
   esbuild.build({ ...common, entryPoints: ['app/preload.ts'], outfile: 'dist/app/preload.cjs' }),
   // Мост окна учёбы.
   esbuild.build({ ...common, entryPoints: ['app/studyPreload.ts'], outfile: 'dist/app/studyPreload.cjs' }),
+  // Комната урока: мост и страница со своими шрифтами — папка целиком.
+  esbuild.build({ ...common, entryPoints: ['app/tutorPreload.ts'], outfile: 'dist/app/tutorPreload.cjs' }),
+  esbuild.build({
+    entryPoints: ['app/ui/tutor/page.ts', 'app/ui/tutor/page.css'],
+    outdir: 'dist/app/tutor',
+    bundle: true,
+    platform: 'browser',
+    format: 'iife',
+    target: 'chrome138',
+    minify: true,
+    sourcemap: true,
+    logLevel: 'warning',
+    loader: { '.woff2': 'file', '.woff': 'empty', '.ttf': 'empty' },
+    assetNames: 'fonts/[name]',
+  }),
+  esbuild.build({ ...common, entryPoints: ['scripts/qa/tutor-window-check.ts'], outfile: 'dist/qa/tutor-window-check.cjs' }),
   esbuild.build({ ...common, entryPoints: ['jarvis/desktop/serve.ts'], outfile: 'dist/jarvis/desktop/mcp.cjs' }),
   // Приёмка: те же слои, тот же драйвер, но без микрофона (pnpm jarvis:qa).
   esbuild.build({ ...common, entryPoints: ['scripts/qa/acceptance.ts'], outfile: 'dist/qa/acceptance.cjs' }),
@@ -57,6 +73,8 @@ await Promise.all([
   // Плашка сворачивается в панель задач и разворачивается — показывает окно, только для CI.
   esbuild.build({ ...common, entryPoints: ['scripts/qa/overlay-minimize-check.ts'], outfile: 'dist/qa/overlay-minimize-check.cjs' }),
 ]);
+
+copyFileSync(path.join('app', 'ui', 'tutor', 'index.html'), path.join('dist', 'app', 'tutor', 'index.html'));
 
 // Скрипт драйвера мыши и клавиатуры сервер ищет рядом с собой.
 mkdirSync(path.join('dist', 'jarvis', 'desktop'), { recursive: true });

@@ -67,6 +67,12 @@ function хранилище(): StudyStore {
   return new StudyStore(studyRoot(настройка.paths.data));
 }
 
+/** Откуда урок берёт курсы, конспекты и прогресс — те же, что у окна учёбы. */
+export function studySources(): { store: StudyStore; vaultRoot: string; notes: NotesLanguage } | null {
+  if (!настройка) return null;
+  return { store: хранилище(), vaultRoot: папкаЛекций(), notes: settingsNotesLanguage(настройка.settings()) };
+}
+
 export function studyService(): StudyService {
   if (!настройка) throw new Error('учёба не настроена');
   if (!служба) {

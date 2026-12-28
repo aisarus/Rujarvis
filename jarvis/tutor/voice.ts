@@ -169,7 +169,7 @@ export class LiveVoice implements TutorVoice {
   }
 
   async say(text: string, options: SayOptions): Promise<Speech> {
-    if (this.broken) return this.other(text, options);
+    if (this.broken || !this.speaks(options.language) || !liveVoiceInstalled(this.o.installRoot)) return this.other(text, options);
     this.warm();
     const worker = this.worker;
     if (!worker) return this.other(text, options);
@@ -183,6 +183,11 @@ export class LiveVoice implements TutorVoice {
       if (error instanceof Error && error.message === 'брошено') throw error;
       return this.other(text, options);
     }
+  }
+
+  /** Иврита у Supertonic нет. */
+  private speaks(language: SpeechLanguage): boolean {
+    return language !== 'he';
   }
 
   private other(text: string, options: SayOptions): Promise<Speech> {

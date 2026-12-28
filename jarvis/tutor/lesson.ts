@@ -19,7 +19,7 @@ import { answerNumber, checkChain, evaluate, numbersIn, rounded, sameAnswer, tas
 import { examinerPrompt } from './prompt';
 import { ScriptReader, type PlotSpec, type ScriptOp, type Segment } from './script';
 import type { LessonStore } from './store';
-import { LESSON_STEPS, type BoardItem, type LessonRecord, type LessonReport, type LessonStep, type PlotView, type RoomEvent, type TaskRecord, type Verdict } from './types';
+import { LESSON_STEPS, type BoardItem, type BoardPage, type LessonRecord, type LessonReport, type LessonStep, type PlotView, type RoomEvent, type SheetChange, type SheetLook, type TaskRecord, type Verdict } from './types';
 
 /** Сколько раз за ход просить модель исправить счёт; дальше ошибка просто не рисуется. */
 const MAX_CORRECTIONS = 2;
@@ -42,7 +42,7 @@ export interface LessonDeps {
 export interface StudentTurn {
   text: string;
   /** Снимок доски, если ученик на ней писал. */
-  board?: Buffer;
+  board?: SheetLook;
   /** Текст набран, а не распознан из речи. */
   typed?: boolean;
 }
@@ -105,6 +105,10 @@ export function plotView(spec: PlotSpec): PlotView {
   return { title: spec.title, curves, area, points: spec.points ?? [], x, y: spec.y ?? [low - pad, high + pad], xLabel: spec.xLabel, yLabel: spec.yLabel };
 }
 
+const MAX_PAGES = 60;
+
+const emptyPage = (title: string): BoardPage => ({ title, items: [], ink: [], things: [] });
+
 export class Lesson {
   private turn = 0;
   private tape: TapeItem[] = [];
@@ -162,13 +166,14 @@ export class Lesson {
     this.settleTape();
     this.active();
     this.said = text;
-    this.sawBoard = turn.board !== undefined;
+    const look = turn.board;
+    this.sawBoard = look !== undefined;
     this.heardNumbers = numbersIn(text);
     this.turnVerdict = null;
     if (text) this.record.turns.push({ who: 'student', text, at: this.now() });
     this.precheck(text);
-    const board = turn.board ? '[Приложен снимок доски: ученик на ней писал.]\n' : '';
-    return this.reply(`${board}${text ? `Ученик${turn.typed ? ' (набрал)' : ''}: ${text}` : 'Ученик показал на доску: прочти, что написано.'}`, turn.board);
+    const board = look ? `[${look.png ? 'Приложен снимок доски. ' : ''}Записи ученика на листе по номерам:\n${look.text}]\n` : '';
+    return this.reply(`${board}${text ? `Ученик${turn.typed ? ' (набрал)' : ''}: ${text}` : 'Ученик показал на доску: прочти, что написано.'}`, look?.png ?? undefined);
   }
 
   /** Вариант выбран мышкой. */
@@ -201,14 +206,14 @@ export class Lesson {
     return this.reply(last.text, last.image);
   }
 
-  /** Строка ленты дошла до ученика: прозвучала или нарисована. */
-  played(turn: number, n: number): void {
+  /** Строка ленты дошла до ученика: прозвучала или нарисована на высоте `y`. */
+  played(turn: number, n: number, y?: number): void {
     if (turn !== this.turn) return;
     const entry = this.tape.find((t) => t.n === n);
     if (!entry || entry.played) return;
     entry.played = true;
-    if (entry.page !== undefined) this.record.pages.push({ title: entry.page, items: [], ink: [] });
-    if (entry.item) this.page().items.push(entry.item);
+    if (entry.page !== undefined) this.openPage(entry.page);
+    if (entry.item) this.page().items.push(y === undefined ? entry.item : { ...entry.item, y });
     if (entry.task) this.record.currentTask = entry.task;
   }
 
@@ -217,12 +222,20 @@ export class Lesson {
     this.abort?.abort();
   }
 
-  /** Чернила живут на странице; сюда приходят для сохранения. */
-  ink(page: number, strokes: LessonRecord['pages'][number]['ink']): void {
-    const at = this.record.pages[page];
-    if (!at) return;
-    at.ink = strokes;
+  /** Записи ученика живут на странице; сюда приходят для сохранения. Новый лист он тоже может завести сам. */
+  sheet(page: number, change: SheetChange): void {
+    const { pages } = this.record;
+    if (page > pages.length || page > MAX_PAGES) return;
+    if (page === pages.length) pages.push(emptyPage(change.title));
+    Object.assign(pages[page] as BoardPage, change);
     this.save();
+  }
+
+  /** Пустой лист новым не заводится — так же решает и страница, иначе номера листов разойдутся. */
+  private openPage(title: string): void {
+    const last = this.record.pages.at(-1);
+    if (last && last.items.length + last.ink.length + last.things.length === 0) last.title = title;
+    else this.record.pages.push(emptyPage(title));
   }
 
   /** Закончить по просьбе ученика: прощается программа, модель для этого не нужна. */
@@ -628,7 +641,7 @@ export class Lesson {
   private page(): LessonRecord['pages'][number] {
     const last = this.record.pages.at(-1);
     if (last) return last;
-    const first = { title: '', items: [], ink: [] };
+    const first = emptyPage('');
     this.record.pages.push(first);
     return first;
   }

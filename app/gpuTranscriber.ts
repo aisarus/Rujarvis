@@ -28,6 +28,8 @@ export interface GpuTranscriberOptions {
    * неверных, и видно это лишь по его собственной уверенности.
    */
   withConfidence?: boolean;
+  /** Слова, которых ждём: с ними короткое «повтори» не превращается в «вторее». */
+  prompt?(): string;
   /** Used when the local server is not answering, so speech is never lost. */
   fallback?: Transcriber;
 }
@@ -126,6 +128,8 @@ export function createGpuTranscriber(options: GpuTranscriberOptions = {}): Confi
         form.append('file', new Blob([new Uint8Array(encodeWav16(samples, sampleRate))], { type: 'audio/wav' }), 'speech.wav');
         form.append('response_format', options.withConfidence ? 'verbose_json' : 'json');
         if (options.language) form.append('language', options.language);
+        const prompt = options.prompt?.();
+        if (prompt) form.append('prompt', prompt);
         // Without this the server will happily "translate" Russian into
         // English, which is not what a Russian assistant wants.
         form.append('translate', 'false');
