@@ -172,10 +172,33 @@ describe('урок', () => {
     await it.start('Привет!');
     await it.student({ text: 'ну не знаю' });
     expect(verdicts()).toEqual([]);
-    await it.student({ text: '', board: Buffer.from('png') });
+    await it.student({ text: '', board: { png: Buffer.from('png'), text: '' } });
     expect(verdicts()).toEqual(['correct']);
     expect(brain.images).toBe(1);
     expect(brain.asked[2]).toContain('не засчитан: ученик его не называл');
+  });
+
+  it('напечатанное на листе доходит словами, картинка — только когда она есть', async () => {
+    const { it, brain } = lesson([TASK, 'Вижу.']);
+    await it.start('Привет!');
+    await it.student({ text: 'проверь', board: { png: null, text: '1. напечатано: 15 / 3 = 5' } });
+    expect(brain.images).toBe(0);
+    expect(brain.asked[1]).toContain('1. напечатано: 15 / 3 = 5');
+  });
+
+  it('свой лист ученика и лист репетитора не расходятся в номерах', async () => {
+    const { it } = lesson(['@page Медиана\nСмотри.', '@page Ещё пример\nА вот так.']);
+    await it.start('Привет!');
+    const { pages } = it.record;
+    const own = pages.length;
+    it.sheet(own, { title: 'Мой лист', ink: [], things: [] });
+    expect(pages[own]?.title).toBe('Мой лист');
+    it.sheet(own + 5, { title: 'мимо', ink: [], things: [] });
+    expect(pages).toHaveLength(own + 1);
+    // Пустой лист ученика репетитор занимает, а не заводит рядом второй.
+    await it.student({ text: 'ещё' });
+    expect(pages).toHaveLength(own + 1);
+    expect(pages[own]?.title).toBe('Ещё пример');
   });
 
   it('вопрос из банка: вариант голосом и мышкой, ошибка — в прогресс', async () => {

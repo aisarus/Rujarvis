@@ -17,6 +17,7 @@ if (API.onLook) API.onLook(applyLook);
 
 const STRINGS = {
   ru: {
+    lesson: 'Урок',
     title: 'Учёба', today: 'Сегодня', courses: 'Курсы', cards: 'Карточки', back: '← Назад',
     classesLabel: 'Сегодня пары', noClasses: 'Сегодня пар нет',
     preparing: 'Готовлю вопросы: {0}…',
@@ -74,6 +75,7 @@ const STRINGS = {
     noAnswer: 'нет ответа', prepareFailed: 'Вопросы не заготовились: {0}',
   },
   en: {
+    lesson: 'Lesson',
     title: 'Study', today: 'Today', courses: 'Courses', cards: 'Cards', back: '← Back',
     classesLabel: 'Classes today', noClasses: 'No classes today',
     preparing: 'Preparing questions: {0}…',
@@ -720,7 +722,8 @@ async function renderCourse(name, message) {
     box,
     c.unsorted ? null : courseSettings(c),
     el('div', { class: 'row', style: 'margin-bottom:14px;flex-wrap:wrap' },
-      el('button', { class: 'btn primary', onclick: () => show(() => renderQuiz({ course: name })) }, t('courseQuiz')),
+      c.unsorted ? null : el('button', { class: 'btn primary', onclick: () => call('tutor', name) }, t('lesson')),
+      el('button', { class: c.unsorted ? 'btn primary' : 'btn', onclick: () => show(() => renderQuiz({ course: name })) }, t('courseQuiz')),
       c.unsorted ? null : el('button', { class: 'btn', onclick: () => show(() => renderExamSetup(name)) }, t('examTraining')),
       el('button', { class: 'btn', onclick: () => show(() => renderCards(name)) }, t('courseCards', c.dueCards)),
     ),
@@ -749,7 +752,10 @@ async function renderCourse(name, message) {
         el('span', { dir: 'auto' }, x.title),
         el('span', { class: `pill st-${x.state}` }, t(`st.${x.state}`)),
         el('span', { class: 'small muted' }, x.dueCards ? t('dueCards', x.dueCards) : ''),
-        x.questions ? el('button', { class: 'btn small', onclick: () => show(() => renderQuiz({ course: name, topic: x.id })) }, t('quiz')) : el('span'),
+        el('span', { class: 'row' },
+          x.questions + x.tasks > 0 ? el('button', { class: 'btn small', onclick: () => call('tutor', name, x.id) }, t('lesson')) : null,
+          x.questions ? el('button', { class: 'btn small', onclick: () => show(() => renderQuiz({ course: name, topic: x.id })) }, t('quiz')) : null,
+        ),
       ));
     }
     view.append(box);

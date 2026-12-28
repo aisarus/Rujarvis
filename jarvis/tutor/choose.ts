@@ -1,5 +1,6 @@
 /** С чего начать урок: что просили словами, что не закончено, где слабее всего. */
 
+import { tr } from '../locale/language';
 import type { StudyStore } from '../study/store';
 import { matchCourse, rankTopics, type TopicChoice } from './brief';
 import type { LessonStore } from './store';
@@ -56,10 +57,19 @@ export function chooseLesson(wish: LessonWish, d: { courses: readonly CourseInfo
   }
 
   const named = wish.subject.trim();
+  const target = languageWish(named);
+  // Курс с таким же словом в названии важнее: «английский» бывает и предметом.
+  if (target && !matchCourse(named, d.courses)) return speak(target, d.lessons, now);
   let courses = d.courses.map((c) => c.name);
   if (named) {
-    const course = matchCourse(named, d.courses);
-    if (!course) return { kind: 'ask', why: 'unknown-course' };
+    // Кнопка в окне учёбы называет курс целиком — гадать по словам незачем.
+    const course = courses.includes(named) ? named : matchCourse(named, d.courses);
+    if (!course) {
+      const topics = courses.flatMap(ranked);
+      const title = matchCourse(named, topics.map((t) => ({ name: t.title })));
+      const topic = topics.find((t) => t.title === title);
+      return topic ? chooseLesson({ kind: 'topic', course: topic.course, topicId: topic.topicId }, d) : { kind: 'ask', why: 'unknown-course' };
+    }
     courses = [course];
   }
   const going = d.lessons.unfinished((p) => p.mode === 'course' && courses.includes(p.course), now);
@@ -73,6 +83,22 @@ export function chooseLesson(wish: LessonWish, d: { courses: readonly CourseInfo
   const soon = (exam: number): number => (exam >= now - 86_400_000 && exam - now < EXAM_SOON_MS ? exam : Number.MAX_SAFE_INTEGER);
   candidates.sort((a, b) => soon(a.exam) - soon(b.exam) || b.best.failures - a.best.failures);
   return fresh((candidates[0] as { best: TopicChoice }).best);
+}
+
+/** Разговор на языке: недосказанная сцена или следующая по кругу на прежнем уровне. */
+function speak(target: 'he' | 'en', lessons: LessonStore, now: number): LessonStart {
+  const mine = (p: LessonPlan): boolean => p.mode === 'language' && p.target === target;
+  const going = lessons.unfinished(mine, now);
+  if (going) return { kind: 'resume', record: going };
+  const before = lessons.all().filter((r) => mine(r.plan));
+  const last = before[0]?.plan;
+  const level = last?.mode === 'language' ? last.level : 'basic';
+  const seen = before.map((r) => r.title);
+  const often = (s: { ru: string; en: string }): number => seen.filter((t) => t === s.ru || t === s.en).length;
+  const scenes = SCENES[target].map((scene, i) => ({ scene, i })).sort((a, b) => often(a.scene) - often(b.scene) || Number(b.scene.level === level) - Number(a.scene.level === level) || a.i - b.i);
+  const { scene } = scenes[0] as { scene: (typeof SCENES)['en'][number] };
+  const title = tr(scene.ru, scene.en);
+  return { kind: 'new', plan: { mode: 'language', target, level, scene: title }, title, courseTitle: target };
 }
 
 function fresh(topic: TopicChoice): LessonStart {

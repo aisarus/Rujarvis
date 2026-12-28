@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld('study', {
   recording: (on: boolean) => call('recording', on),
   hearing: () => call('hearing'),
   transcribe: (samples: Float32Array, sampleRate: number) => call('transcribe', samples, sampleRate),
+  /** Урок с репетитором: по теме, если выбрана, иначе по курсу. */
+  tutor: (course: string, topic?: string) => call('tutor', course, topic ?? ''),
   openNote: (file: string) => call('openNote', file),
   audioUrl: (file: string) => call('audioUrl', file),
   onLook: (listener: (look: string) => void) => {

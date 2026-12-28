@@ -31,7 +31,7 @@ import { installLiveVoice, liveVoiceInstalled, LiveVoice, withoutStress } from '
 import { findGpuWhisper, gpuWhisperDir, startGpuWhisper, type GpuWhisperServer } from '../jarvis/voice/gpuWhisper';
 import { createGpuTranscriber, isWhisperServerReady, WHISPER_SERVER_PORT } from './gpuTranscriber';
 import { lectureState, onLectureState } from './lectureMode';
-import { showStudy, studySources } from './study';
+import { onStudyLesson, showStudy, studySources } from './study';
 import type { ChoiceView, FromPage, LessonView, ToPage } from './tutorContract';
 import { focusTutorWindow, openTutorWindow, sendToTutor } from './tutorWindow';
 
@@ -68,6 +68,7 @@ let desk: Desk | null = null;
 
 export function configureTutor(options: TutorSetup): void {
   setup = options;
+  onStudyLesson((course, topicId) => showTutor(topicId ? { kind: 'topic', course, topicId } : { kind: 'said', subject: course }));
 }
 
 export function setTutorHearing(next: TutorHearing | null): void {

@@ -155,6 +155,8 @@ function russianCatalogue(): CatalogueGroup[] {
         { say: 'конспект по последней записи', does: 'конспект по свежему звуку или видео из «Загрузок»', layer: 'direct' },
         { say: 'разбери последний документ', does: 'свежее задание, силлабус, статью или слайды из «Загрузок» — в материалы курса в Obsidian', layer: 'direct' },
         { say: 'открой учёбу', does: 'окно учёбы: что повторить сегодня, квизы, карточки, экзамен', layer: 'direct' },
+        { say: 'позанимаемся статистикой', does: 'урок с репетитором голосом и у доски: начнёт со слабой темы курса', layer: 'direct' },
+        { say: 'потренируем английский', does: 'разговор на языке с разбором ошибок', layer: 'direct' },
       ],
     },
     {
@@ -312,6 +314,8 @@ function englishCatalogue(): CatalogueGroup[] {
         { say: 'notes from the latest recording', does: 'notes from the newest audio or video in Downloads', layer: 'direct' },
         { say: 'go through the latest document', does: 'the newest assignment, syllabus, article or slides in Downloads — into the course materials in Obsidian', layer: 'direct' },
         { say: 'open study', does: 'the study window: what to review today, quizzes, cards, exam practice', layer: 'direct' },
+        { say: 'start a lesson on statistics', does: 'a spoken lesson with a tutor at the board, starting from your weakest topic', layer: 'direct' },
+        { say: 'practice English with me', does: 'a conversation in the language, with your mistakes explained', layer: 'direct' },
       ],
     },
     {

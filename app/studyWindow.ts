@@ -34,6 +34,8 @@ export interface StudyWindowDeps {
   hearing?(): boolean;
   /** Окно записывает ответ голосом: мост пусть не слушает команды. */
   recording?(on: boolean): void;
+  /** Открыть урок с репетитором: по теме или, без неё, по курсу. */
+  tutor?(course: string, topic: string): void;
   language(): 'ru' | 'en';
   /** Не показывать окно — для проверки без экрана и без фокуса. */
   hidden?: boolean;
@@ -163,6 +165,7 @@ function зарегистрировать(): void {
   // Заметка открывается в Obsidian, звук — адресом файла для проигрывателя
   // окна. Пути приходят из банков лекций, не со страницы, — но проверяем, что
   // это заметка и звук, а не что угодно.
+  обработать('tutor', (course, topic) => deps?.tutor?.(строка(course), typeof topic === 'string' ? topic : ''));
   обработать('openNote', async (file) => {
     const f = строка(file);
     if (!f.endsWith('.md')) throw new Error(tr('это не заметка', 'this is not a note'));

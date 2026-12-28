@@ -361,6 +361,7 @@ export function buildOverlayHtml(look: Look = currentLook()): string {
   <button id="course" type="button" style="display:none"></button>
   <button id="file" type="button" title="${tr('Запись лекции или учебный документ (PDF, Word, PowerPoint, фото). Можно перетащить файл сюда', 'A lecture recording or a study document (PDF, Word, PowerPoint, photo). You can drop a file here')}">${tr('Из файла…', 'From a file…')}</button>
   <button id="study" type="button">${tr('Учёба', 'Study')}</button>
+  <button id="tutor" type="button" title="${tr('Позаниматься с репетитором у доски', 'Study with a tutor at the board')}">${tr('Урок', 'Lesson')}</button>
 </div>
 <div id="sources">
   <button id="source-mic" type="button">${tr('В аудитории (микрофон)', 'In the room (microphone)')}</button>
@@ -429,6 +430,9 @@ fileButton.addEventListener('click', () => {
 });
 document.getElementById('study').addEventListener('click', () => {
   ipcRenderer.send(${JSON.stringify(STATUS_OVERLAY_CHANNEL + ':study')});
+});
+document.getElementById('tutor').addEventListener('click', () => {
+  ipcRenderer.send(${JSON.stringify(STATUS_OVERLAY_CHANNEL + ':tutor')});
 });
 // Размер: «▾» уменьшает, «▴» возвращает обычную, «–» сворачивает в панель
 // задач — обратно плашку возвращает щелчок по её кнопке там.
@@ -620,6 +624,8 @@ export interface StatusOverlayOptions {
   onFile?: (file: string | null) => void;
   /** Кнопка «Учёба». */
   onStudy?: () => void;
+  /** Кнопка «Урок»: репетитор у доски. */
+  onTutor?: () => void;
   /** «Конспект ↗» на уменьшенной плашке; false — открывать нечего. */
   onOpenNotes?: () => boolean;
 }
@@ -812,6 +818,11 @@ export function createStatusOverlay(options: StatusOverlayOptions = {}): StatusO
     options.onStudy?.();
   };
   ipcMain.on(`${STATUS_OVERLAY_CHANNEL}:study`, onStudy);
+  const onTutor = (event: Electron.IpcMainEvent): void => {
+    if (window.isDestroyed() || event.sender !== window.webContents) return;
+    options.onTutor?.();
+  };
+  ipcMain.on(`${STATUS_OVERLAY_CHANNEL}:tutor`, onTutor);
 
   // Обычная и уменьшенная — туда, где плашку оставили. Размер — числом, как и
   // везде здесь: getBounds при масштабе 125% течёт (см. onHeight).
@@ -891,6 +902,7 @@ export function createStatusOverlay(options: StatusOverlayOptions = {}): StatusO
       ipcMain.removeListener(`${STATUS_OVERLAY_CHANNEL}:course`, onCourse);
       ipcMain.removeListener(`${STATUS_OVERLAY_CHANNEL}:file`, onFile);
       ipcMain.removeListener(`${STATUS_OVERLAY_CHANNEL}:study`, onStudy);
+      ipcMain.removeListener(`${STATUS_OVERLAY_CHANNEL}:tutor`, onTutor);
       ipcMain.removeListener(`${STATUS_OVERLAY_CHANNEL}:size`, onSize);
       ipcMain.removeListener(`${STATUS_OVERLAY_CHANNEL}:minimize`, onMinimize);
       ipcMain.removeHandler(`${STATUS_OVERLAY_CHANNEL}:open`);

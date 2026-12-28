@@ -13,6 +13,7 @@ const ru = {
   trayVoiceFailed: 'голос не запустился',
   trayEvents: 'Окно событий',
   trayStudy: 'Учёба',
+  trayTutor: 'Урок с репетитором',
   firstWords:
     'Готово, я слушаю. Позовите меня по имени — Джарвис. Скажите «стоп», чтобы я остановился. А чтобы узнать, что я умею, спросите: что ты умеешь.',
   trayMicOff: 'Выключить микрофон',
@@ -285,6 +286,7 @@ const en: UiStrings = {
   trayVoiceFailed: 'voice failed to start',
   trayEvents: 'Events window',
   trayStudy: 'Study',
+  trayTutor: 'Lesson with a tutor',
   firstWords:
     'All set, I am listening. Call me by name — Jarvis. Say stop to stop me. And to learn what I can do, ask: what can you do.',
   trayMicOff: 'Turn microphone off',

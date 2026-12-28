@@ -47,6 +47,8 @@ export type DirectCommand =
   | { kind: 'documentFile' }
   /** Окно учёбы: квизы, карточки, экзамен. */
   | { kind: 'study' }
+  /** Урок с репетитором у доски — по предмету, если назван. */
+  | { kind: 'tutor'; subject?: string }
   /** Приложение Claude: написать в открытую сессию и отправить. */
   | { kind: 'claudeSend'; text: string }
   /** Какие сессии Claude ждут ответа. */
@@ -757,6 +759,20 @@ const ПРАВИЛА: Array<Rule<DirectCommand>> = [
   { pattern: '(открой|покажи) окно (учёбы|учебы)', make: () => ({ kind: 'study' }) },
   { pattern: '(учёба|учеба)', make: () => ({ kind: 'study' }) },
   { pattern: '(open|show) [the] study [window]', make: () => ({ kind: 'study' }) },
+  // УРОК С РЕПЕТИТОРОМ. Формы с «по» — раньше: иначе «по» ушло бы в предмет.
+  { pattern: '[давай] (позанимаемся|займемся|займёмся) по {предмет}', make: (s) => ({ kind: 'tutor', subject: s.предмет as string }) },
+  { pattern: '[давай] позанимаемся {предмет}', make: (s) => ({ kind: 'tutor', subject: s.предмет as string }) },
+  { pattern: '[давай] позанимаемся', make: () => ({ kind: 'tutor' }) },
+  { pattern: '(начни|начнем|начнём|открой) урок по {предмет}', make: (s) => ({ kind: 'tutor', subject: s.предмет as string }) },
+  { pattern: '(начни|начнем|начнём|открой) урок', make: () => ({ kind: 'tutor' }) },
+  { pattern: '(позови|открой|включи) репетитора', make: () => ({ kind: 'tutor' }) },
+  { pattern: 'репетитор', make: () => ({ kind: 'tutor' }) },
+  { pattern: '(потренируем|попрактикуем) {предмет}', make: (s) => ({ kind: 'tutor', subject: s.предмет as string }) },
+  { pattern: '(lets|let us) (study|practice|practise) {subject}', make: (s) => ({ kind: 'tutor', subject: s.subject as string }) },
+  { pattern: '(study|practice|practise) {subject} with me', make: (s) => ({ kind: 'tutor', subject: s.subject as string }) },
+  { pattern: '(start|open) [a] lesson on {subject}', make: (s) => ({ kind: 'tutor', subject: s.subject as string }) },
+  { pattern: '(start|open) [a] lesson', make: () => ({ kind: 'tutor' }) },
+  { pattern: '[open] [the] tutor', make: () => ({ kind: 'tutor' }) },
 
   // ПРИЛОЖЕНИЕ CLAUDE (просьба владельца 30.09.2026: «напрямую контактировать с
   // Claude Code голосом полностью»). «Прерви», а не «останови»: «останови» и

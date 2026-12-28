@@ -108,6 +108,7 @@ import {
 } from './lectureMode';
 import { createFileDecoder } from './lectureFileDecode';
 import { prepareStudyFor, setStudyHearing, showStudy } from './study';
+import { setTutorHearing, showTutor } from './tutor';
 import { setBrain } from '../jarvis/lecture/summarize';
 import { displayMediaGrant } from './systemAudio';
 import { enqueueDocument, watchInbox } from './documents';
@@ -363,6 +364,8 @@ let showWork = true;
 let muted = false;
 /** Окно учёбы записывает ответ голосом — услышанное не команда. */
 let учёбаЗаписывает = false;
+/** Идёт урок: услышанное — репетитору, у него свои «стоп» и «повтори». */
+let урокИдёт = false;
 /** Окно микрофона: режим лекции переключает в нём порог речи. */
 let окноЗвука: BrowserWindow | null = null;
 /** Свой сервер распознавания на видеокарте: pid записан при запуске, гасится ровно он. */
@@ -772,6 +775,10 @@ export async function runDirectCommand(
         showStudy();
         break;
       }
+      case 'tutor': {
+        showTutor({ kind: 'said', subject: command.subject ?? '' });
+        break;
+      }
       case 'claudeSend':
         console.log(`[jarvis] ${await руки.claudeSend(command.text)}`);
         break;
@@ -1167,6 +1174,8 @@ function describeDirect(command: DirectCommand): string {
       return `курс лекции: ${command.course}`;
     case 'study':
       return 'открыл окно учёбы';
+    case 'tutor':
+      return command.subject ? `урок: ${command.subject}` : 'урок';
     case 'claudeSend':
       // Без текста: продиктованное в журнал не идёт (`speechLogging`).
       return 'написал Claude';
@@ -1311,6 +1320,7 @@ export async function startNotesBridge(options: { settings: SettingsStore }): Pr
         .catch((error: unknown) => console.error(`[jarvis:lecture] курс не сменился: ${error instanceof Error ? error.message : String(error)}`));
     },
     onStudy: () => showStudy(),
+    onTutor: () => showTutor(),
     onOpenNotes: () => {
       const файл = latestNotesFile(настройкиЛекции());
       if (!файл) return false;
@@ -1768,6 +1778,7 @@ async function поднятьМост(options: {
         .catch((error: unknown) => console.error(`[jarvis:lecture] курс не сменился: ${error instanceof Error ? error.message : String(error)}`));
     },
     onStudy: () => showStudy(),
+    onTutor: () => showTutor(),
     onOpenNotes: () => {
       const файл = latestNotesFile(настройкиЛекции());
       if (!файл) return false;
@@ -1798,6 +1809,15 @@ async function поднятьМост(options: {
       console.log(on ? '[jarvis:study] окно учёбы пишет ответ — команды не слушаю' : '[jarvis:study] ответ записан — слушаю команды');
     },
   );
+  setTutorHearing({
+    endpoint: () => серверРаспознавания?.endpoint ?? (process.env.JARVIS_GPU_STT?.trim() || null),
+    transcribe: async (samples, sampleRate) => (await transcriber.transcribe(samples, sampleRate)).text,
+    onLesson: (on) => {
+      if (on === урокИдёт) return;
+      урокИдёт = on;
+      console.log(on ? '[jarvis:tutor] идёт урок — слушает репетитор' : '[jarvis:tutor] урок закрыт — слушаю команды');
+    },
+  });
   const отписатьЛекцию = onLectureState((state, info) => {
     overlay.setLecture(state);
     overlay.setLectureInfo(info);
@@ -2046,7 +2066,7 @@ async function handleUtterance(payload: RecordedAudio): Promise<void> {
     // Немой режим — раньше всего, даже раньше распознавания: тратить на
     // выключенный микрофон секунду работы видеокарты незачем. Окно учёбы
     // пишет ответ голосом — то же: это ответ на вопрос, а не просьба.
-    if (muted || учёбаЗаписывает) return;
+    if (muted || учёбаЗаписывает || (урокИдёт && !lectureActive())) return;
     {
       try {
         const samples = toFloat32(payload.samples);
@@ -2811,6 +2831,8 @@ async function handleUtterance(payload: RecordedAudio): Promise<void> {
       clearTimeout(дописатьБрошенные);
       setStudyHearing(null, null);
       учёбаЗаписывает = false;
+      setTutorHearing(null);
+      урокИдёт = false;
       abandonLecture();
       окноЗвука = null;
       серверРаспознавания?.stop();
