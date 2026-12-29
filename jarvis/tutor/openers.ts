@@ -16,10 +16,13 @@ export const OPENERS: Record<SpeechLanguage, readonly string[]> = {
   en: [
     'Right.', 'Exactly.', 'That works.', 'Not quite.', 'Almost.', "Let's check.",
     'Good question.', 'Fair question.', 'Look.', 'Let me show you.', "Let's take an example.", "Let's see.", 'Try this.',
-    'Okay.', 'Sure.', 'Of course.', 'I see.', 'Oh, really?', 'No problem.', 'One moment.', 'Your turn.',
+    'Okay.', 'Sure.', 'Of course.', 'I see.', 'Oh, really?', 'No problem.', 'Here we go.', 'Your turn.',
   ],
-  // Голос иврита лёгкий: готовить заранее нечего.
-  he: [],
+  he: [
+    'נכון.', 'בדיוק.', 'מצוין.', 'כמעט.', 'לא בדיוק.',
+    'שאלה טובה.', 'הבנתי.', 'ברור.', 'באמת?', 'איזה יופי.', 'אה, יפה.',
+    'יופי.', 'טוב.', 'אוקיי.', 'סבבה.', 'בטח.', 'בשמחה.', 'אין בעיה.', 'בסדר גמור.',
+  ],
 };
 
 /** Одно и то же с точностью до знаков и регистра. */

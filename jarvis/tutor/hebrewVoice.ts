@@ -11,9 +11,8 @@ import path from 'node:path';
 import type { ModelInstallProgress } from '../voice/modelArchive';
 import { startEngine, type Engine } from './engine';
 import { installPack, packBytes, packInstalled } from './pack';
-import { tidied, type SayOptions, type Speech, type TutorVoice } from './voice';
+import { HEBREW_PACK, tidied, type SayOptions, type Speech, type TutorVoice } from './voice';
 
-const PACK = 'piper-he_IL-noa-medium';
 const NOA = 'https://huggingface.co/thewh1teagle/piper-he-noa/resolve/23f8e06909e9a1e562a50f99df63e3785451379a';
 const RENIKUD = 'https://huggingface.co/renikud/renikud/resolve/a59c632c8cbac0f8c63f298cad77ef3a3a2547c9';
 
@@ -25,9 +24,9 @@ const FILES = [
 
 export const HEBREW_VOICE_BYTES = packBytes(FILES);
 
-export const hebrewVoiceInstalled = (installRoot: string): boolean => packInstalled(path.join(installRoot, PACK), FILES);
+export const hebrewVoiceInstalled = (installRoot: string): boolean => packInstalled(path.join(installRoot, HEBREW_PACK), FILES);
 
-export const installHebrewVoice = (installRoot: string, onProgress?: (p: ModelInstallProgress) => void): Promise<void> => installPack(path.join(installRoot, PACK), FILES, 'голос на иврите', onProgress);
+export const installHebrewVoice = (installRoot: string, onProgress?: (p: ModelInstallProgress) => void): Promise<void> => installPack(path.join(installRoot, HEBREW_PACK), FILES, 'голос на иврите', onProgress);
 
 /** Кодом-строкой: переживает сборку в один файл, как остальные потоки синтеза. */
 const ENGINE = `
@@ -136,7 +135,7 @@ let floor = 0;
 let queue = Promise.resolve();
 port.on((m) => {
   if (m.floor) { floor = m.floor; return; }
-  queue = queue.then(async () => {
+  queue = queue.then(() => new Promise(port.rest)).then(async () => {
     if (m.id < floor) { port.post({ id: m.id, error: 'брошено' }); return; }
     try {
       const { samples, ipa } = await speak(m);
@@ -160,7 +159,7 @@ export class HebrewVoice implements TutorVoice {
   warm(): void {
     if (this.engine || !hebrewVoiceInstalled(this.installRoot)) return;
     const find = typeof require === 'function' ? require : createRequire(import.meta.url);
-    const root = path.join(this.installRoot, PACK);
+    const root = path.join(this.installRoot, HEBREW_PACK);
     const engine = startEngine(ENGINE, { ortPath: find.resolve('onnxruntime-web'), threads: 4, g2p: path.join(root, 'renikud.onnx'), voice: path.join(root, 'noa.onnx'), config: path.join(root, 'noa.onnx.json') });
     this.engine = engine;
     engine.on('message', (m: { id?: number; samples?: Float32Array; sampleRate?: number; ipa?: string; error?: string }) => {

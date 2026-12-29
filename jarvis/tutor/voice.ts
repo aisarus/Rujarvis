@@ -23,6 +23,7 @@ import { isOpener, spokenKey } from './openers';
 import type { SpeechLanguage } from './types';
 
 const PACK = 'sherpa-onnx-supertonic-3-tts-int8-2026-05-11';
+export const HEBREW_PACK = 'piper-he_IL-noa-medium';
 export const LIVE_VOICE = {
   id: PACK,
   url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${PACK}.tar.bz2`,
@@ -135,8 +136,7 @@ function next() {
   } catch (error) {
     port.post({ id: job.id, error: String(error && error.message || error) });
   }
-  // Очередь чистится между фразами: «замолчи» приходит сообщением, и ему нужен оборот цикла.
-  setImmediate(next);
+  port.rest(next);
 }
 port.on((m) => {
   if (m.floor) { floor = m.floor; return; }
@@ -216,11 +216,17 @@ export class LiveVoice implements TutorVoice {
 
   async say(text: string, options: SayOptions): Promise<Speech> {
     // Иврита у Supertonic и обычных голосов нет.
-    if (options.language === 'he') return this.o.hebrew ? this.o.hebrew.say(text, options) : Promise.reject(new Error('голоса на иврите нет'));
-    if (!this.keeps) return this.other(text, options);
+    const hebrew = options.language === 'he';
+    if (!hebrew && !this.keeps) return this.other(text, options);
     const file = this.keptFile(text, options);
     const ready = this.recall(file);
     if (ready) return ready;
+    if (hebrew) {
+      if (!this.o.hebrew) throw new Error('голоса на иврите нет');
+      const speech = await this.o.hebrew.say(text, options);
+      if (options.keep) this.remember(file, speech);
+      return speech;
+    }
     const pieces = breaths(text);
     if (pieces.length > 1) return joined(await Promise.all(pieces.map((p) => this.say(p, options)))) as Speech;
     this.warm();
@@ -246,7 +252,7 @@ export class LiveVoice implements TutorVoice {
 
   private keptFile(text: string, options: SayOptions): string {
     const key = [options.language, options.voice ?? 0, options.speed ?? 1, spokenKey(text)].join('|');
-    return path.join(this.o.installRoot, PACK, 'said', `${createHash('sha1').update(key).digest('hex').slice(0, 16)}.wav`);
+    return path.join(this.o.installRoot, options.language === 'he' ? HEBREW_PACK : PACK, 'said', `${createHash('sha1').update(key).digest('hex').slice(0, 16)}.wav`);
   }
 
   private recall(file: string): Speech | null {

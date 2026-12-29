@@ -25,6 +25,20 @@ describe('движок в отдельном процессе', () => {
     expect(() => engine.post({ id: 2 })).not.toThrow();
   });
 
+  it('между работами доходит «брось остальное»', async () => {
+    const busy = 'const end = Date.now() + 150; while (Date.now() < end);';
+    const engine = startEngine(`let floor = 0; const queue = []; let going = false;
+      const next = () => { const id = queue.shift(); if (id === undefined) { going = false; return; } if (id >= floor) { ${busy} port.post(id); } port.rest(next); };
+      port.on((m) => { if (m.floor) { floor = m.floor; return; } queue.push(m.id); if (!going) { going = true; port.rest(next); } });`, {});
+    const done: number[] = [];
+    const last = new Promise<void>((resolve) => engine.on('message', ((id: number) => { done.push(id); if (id === 1) { engine.post({ floor: 9 }); engine.post({ id: 9 }); } if (id === 9) resolve(); }) as (m: never) => void));
+    for (let id = 1; id <= 6; id += 1) engine.post({ id });
+    await last;
+    // Та, что уже началась, договаривается; остальные брошены.
+    expect(done.length).toBeLessThanOrEqual(3);
+    engine.stop();
+  });
+
   it('остановлен посреди работы — кончается сразу и молча', async () => {
     const engine = startEngine(`port.post('занят ' + process.pid); setImmediate(() => { for (;;); });`, {});
     let ended = '';

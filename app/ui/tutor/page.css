@@ -70,7 +70,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .mark.highlight { mix-blend-mode: multiply; }
 .word { display: inline-block; white-space: pre; }
 .stressed { position: relative; }
-.stressed::after { content: "´"; position: absolute; left: 50%; top: -.36em; transform: translateX(-32%); line-height: 1; }
+.stressed::after { content: "´"; position: absolute; left: calc(50% - .2em); top: .08em; transform: translateX(-32%); line-height: 1; }
 .he { font-family: "Gveret Levin", var(--hand); font-size: .86em; }
 .line { font-size: 36px; line-height: 50px; font-weight: 500; }
 .formula { font-size: 29px; padding: 8px 6px; }

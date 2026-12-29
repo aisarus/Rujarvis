@@ -20,11 +20,15 @@ export interface Engine {
 
 const PRELUDE = `
 const d = JSON.parse(process.env.RUJARVIS_ENGINE);
-const port = { post: (m) => { if (process.connected) process.send(m); }, on: (fn) => process.on('message', fn) };
+const port = { post: (m) => { if (process.connected) process.send(m); }, on: (fn) => process.on('message', fn), rest: (fn) => setTimeout(fn, 10) };
 process.on('disconnect', () => process.exit(0));
 `;
 
-/** `source` видит `d` — эти данные — и `port`: `port.post(…)`, `port.on(…)`. */
+/**
+ * `source` видит `d` — эти данные — и `port`: `port.post(…)`, `port.on(…)`,
+ * `port.rest(…)` — между тяжёлыми работами. Канал Windows отдаёт сообщение за
+ * несколько оборотов цикла: с `setImmediate` «брось» доходило через две фразы.
+ */
 export function startEngine(source: string, data: unknown): Engine {
   const events = new EventEmitter();
   const child = spawn(process.execPath, ['-e', PRELUDE + source], {

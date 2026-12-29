@@ -126,8 +126,7 @@ function next() {
   } catch (error) {
     port.post({ id: job.id, error: String(error && error.message || error) });
   }
-  // «Брошено» приходит сообщением: ему нужен оборот цикла между фразами.
-  setImmediate(next);
+  port.rest(next);
 }
 port.on((m) => {
   if (m.stale) { stale.add(m.stale); return; }
