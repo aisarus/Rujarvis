@@ -8,6 +8,7 @@
 
 import { matchVoiceControl } from '../voice/interrupts';
 import { EchoGuard } from '../voice/echo';
+import { findWakeWord } from '../voice/wakeWord';
 import { EAR_FRAME, EAR_RATE, Ears } from './ears';
 import { Leak, loudness } from './leak';
 import type { Lesson, StudentTurn } from './lesson';
@@ -44,6 +45,8 @@ export interface RoomDeps {
   detector?: SpeechDetector;
   send(message: RoomMessage): void;
   snapshot(): Promise<SheetLook | null>;
+  /** «Джарвис, стоп» — и его собственной работе: на уроке он сам команд не слышит. */
+  toJarvis?(text: string): void;
   log?(line: string): void;
   now?(): number;
 }
@@ -450,6 +453,7 @@ export class Room {
 
   private async phrase(text: string, interrupted: boolean, waitedMs: number, overTutor: boolean): Promise<void> {
     if (this.closed) return;
+    if (matchVoiceControl(text) && findWakeWord(text)) this.d.toJarvis?.(text);
     const command = roomCommand(text, overTutor);
     // «Дальше» без паузы — это ученик торопит репетитора, а не снимает паузу.
     if (command === 'resume' ? this.paused : command) {

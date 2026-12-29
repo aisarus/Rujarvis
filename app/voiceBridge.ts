@@ -1821,6 +1821,10 @@ async function поднятьМост(options: {
       else спокойно();
       console.log(on ? '[jarvis:tutor] идёт урок — слушает репетитор' : '[jarvis:tutor] урок закрыт — слушаю команды');
     },
+    control: (text) => {
+      console.log(`[jarvis:tutor] слово управления Джарвису с урока: ${logged(text)}`);
+      void session.acceptAmbientTranscript(text).catch((error: unknown) => console.error('[jarvis:tutor] слово управления не дошло:', error));
+    },
   });
   const отписатьЛекцию = onLectureState((state, info) => {
     overlay.setLecture(state);

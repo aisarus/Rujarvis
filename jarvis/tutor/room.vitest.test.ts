@@ -12,6 +12,7 @@ const speech = { samples: new Float32Array(160), sampleRate: 16_000 };
 /** Комната без модели: урок запоминает реплики, а отвечает за него сам тест. */
 function room(voice: TutorVoice = { say: async () => speech, drop: () => undefined, dispose: () => undefined }, hears?: string) {
   const sent: RoomMessage[] = [];
+  const toJarvis: string[] = [];
   const turns: StudentTurn[] = [];
   let emit: (e: RoomEvent) => void = () => undefined;
   let turn = 1;
@@ -28,10 +29,10 @@ function room(voice: TutorVoice = { say: async () => speech, drop: () => undefin
       } as unknown as Lesson;
     },
     ...(hears === undefined ? {} : { transcribe: async () => hears, detector: { speech: (f: Float32Array) => (f[0] ?? 0) !== 0 } }),
-    voice, language: 'ru', send: (m) => sent.push(m), snapshot: async () => null, now: () => Date.now(),
+    voice, language: 'ru', send: (m) => sent.push(m), snapshot: async () => null, toJarvis: (text) => toJarvis.push(text), now: () => Date.now(),
   });
   emit({ type: 'thinking', turn });
-  return { r, sent, turns, emit: (e: RoomEvent) => emit(e), turn: () => turn, kinds: () => sent.map((m) => m.type) };
+  return { r, sent, turns, toJarvis, emit: (e: RoomEvent) => emit(e), turn: () => turn, kinds: () => sent.map((m) => m.type) };
 }
 
 beforeEach(() => void vi.useFakeTimers());
@@ -106,6 +107,25 @@ describe('слово сразу после репетитора', () => {
   });
   it('в свой ход — ответ', async () => {
     expect(await hear(3_000)).toEqual({ turns: 1, commands: 0 });
+  });
+});
+
+describe('слова управления, сказанные Джарвису по имени', () => {
+  const said = async (text: string): Promise<string[]> => {
+    const t = room(undefined, text);
+    for (const [mic, ms] of [[0, 2_000], [0.1, 640], [0, 1_600]] as const) {
+      for (let i = 0; i < ms; i += 32) {
+        t.r.mic(new Float32Array(EAR_FRAME).fill(mic), 0);
+        await vi.advanceTimersByTimeAsync(32);
+      }
+    }
+    return t.toJarvis;
+  };
+  it.each(['Джарвис, стоп.', 'Джарвис, пауза.', 'Jarvis, stop.'])('«%s» доходит и до него', async (text) => {
+    expect(await said(text)).toEqual([text]);
+  });
+  it.each(['Стоп.', 'Джарвис, открой браузер.', 'Медиана семь.'])('«%s» — только уроку', async (text) => {
+    expect(await said(text)).toEqual([]);
   });
 });
 

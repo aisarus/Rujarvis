@@ -46,6 +46,8 @@ export interface TutorHearing {
   transcribe(samples: Float32Array, sampleRate: number): Promise<string>;
   /** Урок идёт: услышанное — ученику, а не команда Джарвису. */
   onLesson(on: boolean): void;
+  /** «Стоп», «пауза», «продолжай», сказанные на уроке Джарвису по имени. */
+  control(text: string): void;
 }
 
 export interface TutorSources {
@@ -372,6 +374,7 @@ class Desk {
       ...(ears ? { detector: createDetector(vad), transcribe: (samples: Float32Array, stale?: AbortSignal) => this.hear(samples, speech, lang, words, stale) } : {}),
       send: (m) => this.send(m),
       snapshot: () => this.snapshot(),
+      toJarvis: (text) => hearing?.control(text),
       log: (l) => this.log(l),
     });
     this.room = room;
