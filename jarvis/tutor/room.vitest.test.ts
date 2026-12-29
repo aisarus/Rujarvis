@@ -137,7 +137,9 @@ describe('тишина, пока модель думает', () => {
     await t.r.typed('пять');
     await vi.advanceTimersByTimeAsync(1_000);
     t.emit({ type: 'say', turn: t.turn(), n: 0, text: 'Медиана стоит посередине ряда' });
-    await vi.advanceTimersByTimeAsync(1_500);
+    await vi.advanceTimersByTimeAsync(1_700);
+    expect(t.kinds()).not.toContain('murmur');
+    await vi.advanceTimersByTimeAsync(200);
     expect(t.kinds().filter((k) => k === 'murmur' || k === 'audio')).toEqual(['murmur']);
     await vi.advanceTimersByTimeAsync(3_000);
     expect(t.kinds().filter((k) => k === 'murmur' || k === 'audio')).toEqual(['murmur', 'audio']);
