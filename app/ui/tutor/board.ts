@@ -490,7 +490,7 @@ export class Board {
       el.append(t);
     }
     if (card.options) {
-      const list = tag('div', 'options');
+      const list = tag('div', 'choices-list');
       card.options.forEach((o, i) => {
         const b = tag('button', 'option');
         b.type = 'button';

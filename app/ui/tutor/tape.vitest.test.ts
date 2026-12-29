@@ -55,6 +55,37 @@ describe('лента', () => {
     await tick();
     expect(s.log).toEqual(['говорит', 'say 0', 'фраза 0']);
   });
+  it('первая фраза кусками: начало звучит сразу, следующая фраза ждёт конца', async () => {
+    const s = stage();
+    s.tape.push(say(0));
+    s.tape.push(say(1));
+    s.tape.clip(1, 0, { ...clip, share: 0.25, more: true });
+    s.tape.clip(1, 1, clip);
+    await tick();
+    expect(s.log).toEqual(['говорит', 'say 0', 'фраза 0']);
+    s.sound();
+    await tick();
+    expect(s.log).toHaveLength(3);
+    s.tape.clip(1, 0, clip);
+    await tick();
+    expect(s.log).toHaveLength(3);
+    s.sound();
+    await tick();
+    expect(s.log.slice(3)).toEqual(['say 1', 'фраза 1']);
+  });
+  it('хвост фразы не озвучился — разговор идёт дальше', async () => {
+    const s = stage();
+    s.tape.push(say(0));
+    s.tape.clip(1, 0, { ...clip, more: true });
+    s.tape.end();
+    await tick();
+    s.sound();
+    await tick();
+    expect(s.log).not.toContain('твой ход');
+    s.tape.clip(1, 0, null);
+    await tick();
+    expect(s.log.at(-1)).toBe('твой ход');
+  });
   it('ход дописан раньше, чем озвучен: слово ученику — только после последней фразы', async () => {
     const s = stage();
     s.tape.push(say(0));

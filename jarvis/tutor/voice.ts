@@ -273,6 +273,17 @@ export function speechRuns(text: string, main: SpeechLanguage): SpeechRun[] {
   return runs.map((r) => ({ ...r, text: r.text.trim() })).filter((r) => r.text);
 }
 
+/** Начало первой фразы до запятой: оно зазвучит, пока озвучивается остальное. */
+export function headAndTail(text: string): [string, string] | null {
+  for (const m of text.matchAll(/[,;:](?=\s)|\s[—–](?=\s)/gu)) {
+    const at = m.index + m[0].length;
+    if (at < 9) continue;
+    if (at > 48 || text.length - at < 14) return null;
+    return [text.slice(0, at).trim(), text.slice(at).trim()];
+  }
+  return null;
+}
+
 /** Для субтитров: ударение над гласной нужно голосу, а не глазу. */
 export function withoutStress(text: string): string {
   return text.normalize('NFD').replace(/([аеёиоуыэюяАЕЁИОУЫЭЮЯ])́/gu, '$1').normalize('NFC');

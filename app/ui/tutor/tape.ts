@@ -27,7 +27,7 @@ const key = (turn: number, n: number): string => `${turn}:${n}`;
 
 export class Tape {
   private queue: TapeEntry[] = [];
-  private clips = new Map<string, Clip | null>();
+  private clips = new Map<string, { parts: Clip[]; whole: boolean }>();
   private arrived: (() => void) | null = null;
   private run = 0;
   private busy = false;
@@ -48,8 +48,12 @@ export class Tape {
     if (!this.busy) void this.loop();
   }
 
-  clip(turn: number, n: number, clip: Clip | null): void {
-    this.clips.set(key(turn, n), clip);
+  /** Звук фразы — целиком или кусками; `null` — больше не будет. */
+  clip(turn: number, n: number, clip: (Clip & { share?: number; more?: boolean }) | null): void {
+    const known = this.clips.get(key(turn, n)) ?? { parts: [], whole: false };
+    if (clip) known.parts.push(clip);
+    known.whole = !clip?.more;
+    this.clips.set(key(turn, n), known);
     this.arrived?.();
   }
 
@@ -112,13 +116,20 @@ export class Tape {
     const id = key(entry.turn, entry.n);
     while (alive() && !this.clips.has(id)) await new Promise<void>((resolve) => (this.arrived = resolve));
     if (!alive()) return;
-    const clip = this.clips.get(id) ?? null;
-    this.clips.delete(id);
+    const sound = this.clips.get(id) ?? { parts: [], whole: true };
+    const [first] = sound.parts as Array<Clip & { share?: number }>;
     this.speaking(true);
     this.events.played(entry.turn, entry.n, 'say');
-    const ms = clip ? (clip.samples.length / clip.sampleRate) * 1000 : Math.max(1_100, entry.text.length * 58);
+    const ms = first ? ((first.samples.length / first.sampleRate) * 1000) / (first.share || 1) : Math.max(1_100, entry.text.length * 58);
     this.events.caption(entry.text, ms, entry.n < 0);
-    if (clip) await this.events.play(clip);
-    else for (let left = ms; left > 0 && alive(); left -= this.hushed ? 0 : 60) await this.wait(60);
+    if (first) {
+      while (alive()) {
+        const part = sound.parts.shift();
+        if (part) await this.events.play(part);
+        else if (sound.whole) break;
+        else await new Promise<void>((resolve) => (this.arrived = resolve));
+      }
+      if (alive()) this.clips.delete(id);
+    } else for (let left = ms; left > 0 && alive(); left -= this.hushed ? 0 : 60) await this.wait(60);
   }
 }

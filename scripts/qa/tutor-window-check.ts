@@ -11,6 +11,7 @@
  */
 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -19,13 +20,14 @@ import { app, type BrowserWindow } from 'electron';
 import { closeTutor, configureTutor, showTutor, tutorRoomForCheck } from '../../app/tutor';
 import type { FromPage, ToPage } from '../../app/tutorContract';
 import { openTutorWindow, sendToTutor, tutorWindow } from '../../app/tutorWindow';
+import { parseDirectCommand } from '../../jarvis/control/commands';
 import { jarvisPaths } from '../../jarvis/setup/paths';
 import { SettingsStore } from '../../jarvis/setup/settings';
 import { StudyStore } from '../../jarvis/study/store';
 import { HebrewVoice } from '../../jarvis/tutor/hebrewVoice';
 import { plotView } from '../../jarvis/tutor/lesson';
 import { PlainVoice } from '../../jarvis/tutor/plainVoice';
-import type { BoardItem, SheetChange, SheetThing, SpeechLanguage } from '../../jarvis/tutor/types';
+import type { BoardItem, LessonRecord, SheetChange, SheetThing, SpeechLanguage } from '../../jarvis/tutor/types';
 
 const arg = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -46,7 +48,7 @@ app.on('window-all-closed', () => undefined);
 app.on('web-contents-created', (_event, contents) => {
   // Проверку гоняют и ночью: урок идёт, а колонки молчат.
   contents.setAudioMuted(true);
-  if (!process.argv.includes('--voice') && !arg('speak')) return;
+  if (!process.argv.includes('--voice') && !arg('speak') && !arg('drive')) return;
   // Микрофон страница просит позже, когда поднялось распознавание.
   contents.on('dom-ready', () => void contents.executeJavaScript(FAKE_MICROPHONE));
 });
@@ -668,8 +670,12 @@ async function voice(): Promise<void> {
 
   // Кашель поверх речи: пауза на миг и дальше с того же места.
   await play(await spoken('Объясни подробно, чем медиана отличается от среднего, на примере зарплат.'));
+  // «Так…» перед ответом — ещё не рассказ.
+  const answers = (): number => tutorRoomForCheck()?.delays.length ?? 0;
+  const rounds = answers();
+  for (let i = 0; i < 300 && answers() === rounds; i += 1) await wait(100);
   check('снова рассказывает', (await until('speaking', 20_000)) !== null);
-  await wait(1_500);
+  await wait(1_000);
   const cough = Int16Array.from({ length: 48_000 * 0.45 }, (_, i) => (Math.random() - 0.5) * 30_000 * Math.exp(-((i / 48_000 - 0.12) ** 2) / 0.006));
   const beforeCough = (await heard()).length;
   await play({ base64: Buffer.from(cough.buffer).toString('base64'), rate: 48_000 });
@@ -695,9 +701,90 @@ async function voice(): Promise<void> {
   await it.done();
 }
 
+/**
+ * Пульт к скрытому окну: `--drive=8199`. Заниматься уроком как ученик —
+ * говорить, писать, нажимать, смотреть снимки — запросами с этого компьютера.
+ */
+async function drive(): Promise<void> {
+  const it = await live();
+  if (!it) return;
+  const mouth = studentOf(it);
+  let shotNo = 0;
+  const sheetText = (): Promise<string[]> => js(`[...document.querySelectorAll('#sheet .item, #sheet .thing')].map((e) => (e.classList.contains('thing') ? '[ученик] ' : '[репетитор] ') + e.innerText.replace(/\\s+/g, ' ').trim()).filter((t) => t.length > 13)`);
+  const acts: Record<string, (b: Record<string, string>) => Promise<unknown>> = {
+    // Сказанное Джарвису до урока: разбирает та же таблица команд, что и в приложении.
+    phrase: async (b) => {
+      const command = parseDirectCommand((b.text ?? '').replace(/^\s*(?:джарвис|jarvis)[\s,]+/iu, ''));
+      if (command?.kind !== 'tutor') return { понял: command?.kind ?? null };
+      showTutor({ kind: 'said', subject: command.subject ?? '' });
+      return { понял: 'урок', предмет: command.subject };
+    },
+    button: async () => (showTutor(), 'нажата кнопка «Урок»'),
+    language: async (b) => (showTutor({ kind: 'language', target: b.target === 'he' ? 'he' : 'en', level: 'basic', scene: b.scene ?? 'возврат бракованных наушников в магазин' }), 'ok'),
+    say: async (b) => {
+      await mouth.play(await mouth.spoken(b.text ?? '', (b.lang ?? 'ru') as SpeechLanguage), Number(b.gain ?? 0.8));
+      return 'сказано';
+    },
+    noise: async () => {
+      const cough = Int16Array.from({ length: 48_000 * 0.45 }, (_, i) => (Math.random() - 0.5) * 30_000 * Math.exp(-((i / 48_000 - 0.12) ** 2) / 0.006));
+      return mouth.play({ base64: Buffer.from(cough.buffer).toString('base64'), rate: 48_000 });
+    },
+    speakers: async (b) => js(`window.__student.leak(${Number(b.leak ?? 0)}); 'колонки слышны в микрофоне: ${Number(b.leak ?? 0)}'`),
+    type: async (b) => it.type(b.text ?? ''),
+    pen: async (b) => write(b.text ?? '', Number(b.x ?? 140), Number(b.y ?? 100), Number(b.size ?? 2)),
+    textbox: async (b) => {
+      await js(`document.querySelector('#ribbon [aria-label^="Надпись"]').click()`);
+      await draw([[Number(b.x ?? 140), Number(b.y ?? 100)], [Number(b.x ?? 140) + 1, Number(b.y ?? 100)]]);
+      for (const c of b.text ?? '') win().webContents.sendInputEvent({ type: 'char', keyCode: c });
+      await wait(200);
+      return js(`document.querySelector('.thing.editing')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); document.querySelector('#ribbon [aria-label^="Ручка"]').click(); 'ok'`);
+    },
+    free: async () => js(`(() => { const s = document.getElementById('sheet').getBoundingClientRect(); const k = s.width / 1000; const y = Math.max(0, ...[...document.querySelectorAll('#sheet .item, #sheet .thing')].map((e) => (e.getBoundingClientRect().bottom - s.top) / k)); document.getElementById('viewport').scrollTop = 1e6; return { свободно_ниже_y: Math.round(y + 25), ширина_листа: 1000 }; })()`),
+    click: async (b) => js(`(() => { const all = [...document.querySelectorAll('button, summary, select')]; const t = ${JSON.stringify(b.label ?? '')}; const e = all.find((x) => x.textContent.trim() === t || x.getAttribute('aria-label') === t) ?? all.find((x) => (x.textContent + ' ' + (x.getAttribute('aria-label') ?? '')).includes(t)); if (!e) return 'нет такой кнопки; есть: ' + all.map((x) => x.getAttribute('aria-label') || x.textContent.trim()).filter(Boolean).join(' | '); e.click(); return 'нажато: ' + (e.textContent.trim() || e.getAttribute('aria-label')); })()`),
+    mouse: async (b) => draw((b.points ?? '').split(' ').map((p) => p.split(',').map(Number) as [number, number])),
+    size: async (b) => (win().setContentSize(Number(b.w ?? 1220), Number(b.h ?? 800)), 'ok'),
+    shot: async () => {
+      const name = `d${String((shotNo += 1)).padStart(2, '0')}`;
+      await shot(name);
+      return path.join(shots, `${name}.png`);
+    },
+    look: async () => ({ открыт: tutorWindow() !== null, ...(tutorWindow() ? { состояние: await it.state(), подпись: await js(`document.getElementById('state').textContent`), разговор: await it.talk(), лист: await sheetText() } : {}), задержки_ответа_с: (tutorRoomForCheck()?.delays ?? []).map((d) => Math.round(d / 100) / 10) }),
+    wait: async (b) => ({ ход_отдан: await it.turnOver(Number(b.ms ?? 90_000)) }),
+    close: async () => (win().close(), 'окно закрыто'),
+    saved: async () => {
+      const dir = path.join(it.copy, 'tutor');
+      if (!existsSync(dir)) return [];
+      return readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => {
+        const r = JSON.parse(readFileSync(path.join(dir, f), 'utf8')) as LessonRecord;
+        return { файл: f, тема: r.title, реплик: r.turns.length, закончен: Boolean(r.endedAt), задания: r.tasks.map((t) => ({ текст: t.text, попытки: t.attempts.map((a) => `${a.given}: ${a.verdict}`) })) };
+      });
+    },
+  };
+  let stop: () => void = () => undefined;
+  const over = new Promise<void>((r) => (stop = r));
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    const name = url.pathname.slice(1);
+    const answer = (value: unknown): void => void response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(value ?? 'ok', null, 1));
+    if (name === 'quit') {
+      answer('выключаюсь');
+      stop();
+      return;
+    }
+    const act = acts[name];
+    if (!act) return answer({ нет_такого: name, есть: Object.keys(acts) });
+    act(Object.fromEntries(url.searchParams)).then(answer, (error: unknown) => answer({ ошибка: error instanceof Error ? error.message : String(error) }));
+  });
+  server.listen(Number(arg('drive')), '127.0.0.1', () => console.log(`ПУЛЬТ ГОТОВ: http://127.0.0.1:${arg('drive')}/`));
+  await over;
+  server.close();
+  mouth.dispose();
+  await it.done();
+}
+
 void app.whenReady().then(async () => {
   try {
-    const mode = process.argv.includes('--stage') ? stage : process.argv.includes('--solve') ? solve : process.argv.includes('--voice') ? voice : arg('speak') ? speak : real;
+    const mode = process.argv.includes('--stage') ? stage : process.argv.includes('--solve') ? solve : process.argv.includes('--voice') ? voice : arg('speak') ? speak : arg('drive') ? drive : real;
     await mode();
   } catch (error) {
     check('проверка дошла до конца', false, error instanceof Error ? (error.stack ?? error.message) : String(error));

@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { speechRuns, tidied, withoutStress } from './voice';
+import { headAndTail, speechRuns, tidied, withoutStress } from './voice';
+
+describe('начало первой фразы', () => {
+  it.each<[string, [string, string] | null]>([
+    ['Про медиану верно, если уточнить одно.', ['Про медиану верно,', 'если уточнить одно.']],
+    ['Да, это значение посередине, когда всё по порядку.', ['Да, это значение посередине,', 'когда всё по порядку.']],
+    ['Медиана — это тот, кто стоит посередине.', ['Медиана —', 'это тот, кто стоит посередине.']],
+    ['Выходит 22,86 минуты ровно', null],
+    ['Давай на мороженом.', null],
+    ['Посчитаем вместе, ладно?', null],
+  ])('%s', (text, parts) => {
+    expect(headAndTail(text)).toEqual(parts);
+  });
+});
 
 describe('фраза по голосам', () => {
   it('русская — одним куском, латиница внутри остаётся', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { answerNumber, checkChain, evaluate, numbersIn, sameAnswer, taskReference, texToExpression } from './mathCheck';
+import { answerNumber, answerSaid, checkChain, evaluate, numbersIn, sameAnswer, taskReference, texToExpression } from './mathCheck';
 
 describe('запись LaTeX → счёт', () => {
   it.each([
@@ -76,6 +76,31 @@ describe('ответ ученика', () => {
     ['не знаю', []],
   ])('%s', (said, numbers) => {
     expect(numbersIn(said)).toEqual(numbers);
+  });
+
+  it.each<[string, number[]]>([
+    ['шесть', [6]],
+    ['Тогда пять', [5]],
+    ['Ну, я думаю, сто двадцать.', [120]],
+    ['Двести пятьдесят шесть способов.', [256]],
+    ['Получилось у меня сто двадцать, потому что пять на двадцать четыре.', [120]],
+    ['Двенадцать умножить на десять, получилось сто пятнадцать.', [115]],
+    ['Ответ 22,86.', [22.86]],
+    ['Двадцать пять процентов', [25, 0.25]], ['25%', [25, 0.25]],
+    ['Один.', [1]],
+    ['Приведи ещё один пример с числами.', []],
+    ['Объясни ещё раз на одном примере', []],
+    ['Не получается, дай ещё один пример.', []],
+    ['А что будет, если взять два шара', []],
+    ['Подожди две минуты', []],
+    ['Пять или шесть', []],
+    ['Сто двадцать?', []],
+    ['Give me one more example.', []],
+    ['I get twelve', [12]],
+  ])('назвал ответом: %s', (said, answer) => {
+    const found = answerSaid(said);
+    expect(found).toHaveLength(answer.length);
+    answer.forEach((n, i) => expect(found[i]).toBeCloseTo(n, 6));
   });
 
   it('запись ответа', () => {

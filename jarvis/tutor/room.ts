@@ -14,11 +14,12 @@ import type { Lesson, StudentTurn } from './lesson';
 import { roomCommand, type RoomCommand } from './roomCommands';
 import type { SpeechDetector } from './vad';
 import type { RoomEvent, SheetChange, SheetLook, SpeechLanguage } from './types';
-import { speechRuns, withoutStress, type Speech, type TutorVoice } from './voice';
+import { headAndTail, speechRuns, withoutStress, type Speech, type TutorVoice } from './voice';
 
 export type RoomMessage =
   | RoomEvent
-  | { type: 'audio'; turn: number; n: number; samples: Float32Array; sampleRate: number }
+  /** `more` — первая фраза пришла не вся; `share` — какая это доля её текста. */
+  | { type: 'audio'; turn: number; n: number; samples: Float32Array; sampleRate: number; share?: number; more?: boolean }
   | { type: 'silent'; turn: number; n: number }
   /** «Так…», пока модель думает: звучит в ленте, но не часть разговора. */
   | { type: 'murmur'; turn: number; n: number; text: string; samples: Float32Array; sampleRate: number }
@@ -178,20 +179,34 @@ export class Room {
       return;
     }
     try {
-      const runs = speechRuns(text, this.d.language);
+      const first = this.lastTurn[0]?.n === n;
+      const whole = speechRuns(text, this.d.language);
+      const runs = first ? whole.flatMap((run, i) => (i === 0 ? (headAndTail(run.text) ?? [run.text]) : [run.text]).map((t) => ({ ...run, text: t }))) : whole;
+      // В очередь голоса — всё сразу: иначе следующая фраза встанет между кусками этой.
+      const spoken = runs.map((run) => voice.say(run.text, { language: run.language, speed: PACES[this.pace], hurry: first, voice: this.voiceNumber }));
+      for (const s of spoken) void s.catch(() => undefined);
       const parts: Speech[] = [];
-      for (const run of runs) {
+      let sent = false;
+      for (const [i, run] of runs.entries()) {
         try {
-          parts.push(await voice.say(run.text, { language: run.language, speed: PACES[this.pace], hurry: this.lastTurn[0]?.n === n, voice: this.voiceNumber }));
+          const part = await (spoken[i] as Promise<Speech>);
+          if (this.closed || turn !== this.turn) return;
+          if (!first) {
+            parts.push(part);
+            continue;
+          }
+          if (!sent) this.stage('озвучено');
+          sent = true;
+          this.d.send({ type: 'audio', turn, n, ...part, share: run.text.length / text.length, more: i < runs.length - 1 });
         } catch (error) {
           // Термин на иврите сказать нечем — фраза вокруг него всё равно звучит.
           if (run.language !== 'he' || runs.length === 1 || turn !== this.turn) throw error;
+          if (sent && i === runs.length - 1) silent();
         }
       }
-      if (this.closed || turn !== this.turn) return;
-      if (this.lastTurn[0]?.n === n) this.stage('озвучено');
-      const whole = joined(parts);
-      if (whole) this.d.send({ type: 'audio', turn, n, ...whole });
+      if (this.closed || turn !== this.turn || sent) return;
+      const sound = joined(parts);
+      if (sound) this.d.send({ type: 'audio', turn, n, ...sound });
       else silent();
     } catch (error) {
       if (this.closed || turn !== this.turn) return;

@@ -297,7 +297,9 @@ function wordNumbers(text: string): number[] {
         i += 2;
       }
     }
-    out.push(minus ? -value : value);
+    if (minus) value = -value;
+    out.push(value);
+    if (/^(?:процент\p{L}*|percent)$/u.test(words[i] ?? '')) out.push(value / 100);
   }
   return out;
 }
@@ -317,6 +319,42 @@ export function numbersIn(text: string): number[] {
     return ' ';
   });
   return [...out, ...wordNumbers(rest)];
+}
+
+const FILLER = /^(?:ну|вот|так|это|тогда|значит|наверное|наверно|думаю|я|мне|кажется|по|моему|где|то|примерно|около|может|быть|да|нет|и|с|всего|у|меня|а|целых|целая|well|so|it|its|is|i|think|maybe|about|then|the|a|and|s)$/u;
+const LEAD = /^(?:ответ\p{L}*|получ(?:ил|ает|ит)\p{L}*|равн\p{L}*|итог\p{L}*|выход(?:ит|ят)|вышл[оаи]|будет|answer|equals?|get|got|gives|תשובה|יוצא)$/u;
+const ASKS = /^(?:а\s+)?(?:что|как|какой|какая|какие|почему|зачем|сколько|где|когда|откуда|если|what|how|why|where|when|if)(?!\p{L})/iu;
+const LONELY = /^(?:один|одна|одно|одной|one)$/u;
+
+function isNumberWord(word: string): boolean {
+  return /^\d/u.test(word) || word in RU_UNITS || word in EN_UNITS || /^(?:минус|minus|процент\p{L}*|percent|тысяч[аиу]?|thousand|hundred|запятая|точка|point|half|половин[аыу]\p{L}*)$/u.test(word) || DENOMINATORS.some(([re]) => re.test(word));
+}
+
+/**
+ * Числа, названные как ответ, а не по ходу речи: почти без других слов или
+ * сразу после «получилось». «Приведи ещё один пример» — не ответ «1».
+ */
+export function answerSaid(text: string): number[] {
+  const clean = text.trim();
+  if (/[?？]\s*$/u.test(clean) || ASKS.test(clean)) return [];
+  const words = clean.toLowerCase().replace(/ё/gu, 'е').match(/\d+(?:[.,/]\d+)*|\p{L}+/gu) ?? [];
+  const firstNumber = (from: string): number[] => {
+    const [first, ...rest] = numbersIn(from);
+    return first === undefined ? [] : [first, ...rest.filter((n) => n === first / 100)];
+  };
+  const lead = words.findLastIndex((w) => LEAD.test(w));
+  if (lead >= 0 && !(words[lead - 1] === 'не') && words.length <= 25) {
+    const after = words.slice(lead + 1);
+    const at = after.findIndex(isNumberWord);
+    const lonely = LONELY.test(after[at] ?? '') && after[at + 1] !== undefined;
+    if (at >= 0 && after.slice(0, at).filter((w) => !FILLER.test(w)).length <= 1 && !lonely) return firstNumber(clean.slice(clean.toLowerCase().replace(/ё/gu, 'е').lastIndexOf(words[lead] as string)));
+  }
+  const numbers = words.filter(isNumberWord);
+  const others = words.filter((w) => !isNumberWord(w) && !FILLER.test(w)).length;
+  if (numbers.length === 0 || others > (numbers.every((w) => LONELY.test(w)) ? 0 : 1)) return [];
+  const found = numbersIn(clean);
+  const distinct = new Set(found.map((n) => (n < 1 && found.includes(n * 100) ? n * 100 : n)));
+  return distinct.size === 1 ? found : [];
 }
 
 /** Один ответ → число: «22,86», «160/7», «3/4», «25%», «\frac{3}{4}». */

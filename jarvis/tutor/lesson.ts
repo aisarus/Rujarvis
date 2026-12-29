@@ -15,7 +15,7 @@ import type { StudyStore } from '../study/store';
 import type { EvidenceKind } from '../study/types';
 import type { TutorBrain } from './brain';
 import type { CourseBrief } from './brief';
-import { answerNumber, checkChain, evaluate, numbersIn, rounded, sameAnswer, taskReference } from './mathCheck';
+import { answerNumber, answerSaid, checkChain, evaluate, numbersIn, rounded, sameAnswer, taskReference } from './mathCheck';
 import { examinerPrompt } from './prompt';
 import { ScriptReader, type PlotSpec, type ScriptOp, type Segment } from './script';
 import type { LessonStore } from './store';
@@ -62,7 +62,6 @@ const NOT_LETTER = '(?!\\p{L})';
 const SAYS_RIGHT = new RegExp(`^(?:да|верно|правильно|точно|именно|отлично|супер|молодец|вс[её] так|всё верно|yes|right|correct|exactly|great|perfect|נכון|מצוין|בדיוק|כן)${NOT_LETTER}`, 'iu');
 const SAYS_WRONG = new RegExp(`^(?:нет|не совсем|не так|неверно|неправильно|почти|мимо|no|not quite|wrong|almost|incorrect|לא|כמעט)${NOT_LETTER}`, 'iu');
 const HEDGE = /почти|но\s|однако|не\s|almost|but\s|אבל/iu;
-const FINAL_ANSWER = /ответ|получ|равн|итог|выход|будет|вышло|answer|equals|get\s|תשוב|יוצא/iu;
 
 /** Репетитор спорит с тем, что насчитала программа. */
 export function contradicts(sentence: string, verdict: Verdict): boolean {
@@ -501,10 +500,8 @@ export class Lesson {
     if (task.kind !== 'number' || task.reference === undefined || this.heardNumbers.length === 0) return;
     const reference = task.reference;
     const match = this.heardNumbers.find((n) => sameAnswer(n, reference));
-    const words = text.split(/\s+/u).length;
-    const distinct = new Set(this.heardNumbers.map((n) => (n < 1 && this.heardNumbers.includes(n * 100) ? n * 100 : n))).size;
-    const final = !/[?？]\s*$/u.test(text) && ((distinct === 1 && words <= 8) || (FINAL_ANSWER.test(text) && words <= 25));
-    if (final) this.judge(task, rounded(match ?? (this.heardNumbers.at(-1) as number)));
+    const final = answerSaid(text);
+    if (final.length > 0) this.judge(task, rounded(final.find((n) => sameAnswer(n, reference)) ?? (final[0] as number)));
     else if (match !== undefined) this.notes.push(`[Программа: среди сказанного есть верный ответ ${rounded(match)}. Если это ответ, а не догадка по ходу, поставь @answer.]`);
     else this.notes.push(`[Программа: ни одно из чисел ${this.heardNumbers.map(rounded).join(', ')} не равно эталону ${rounded(reference)}. Если это был ответ, поставь @answer; если ход решения, попытку не считай.]`);
   }

@@ -35,6 +35,18 @@ function room() {
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
+describe('первая фраза хода', () => {
+  it('идёт кусками, остальные — целиком', async () => {
+    const t = room();
+    t.emit({ type: 'say', turn: 1, n: 0, text: 'Про медиану верно, если уточнить одно.' });
+    t.emit({ type: 'say', turn: 1, n: 1, text: 'Это середина, когда всё по порядку стоит.' });
+    await vi.advanceTimersByTimeAsync(0);
+    const sounds = t.sent.flatMap((m) => (m.type === 'audio' ? [[m.n, m.more ?? false]] : []));
+    expect(sounds.filter(([n]) => n === 0)).toEqual([[0, true], [0, false]]);
+    expect(sounds.filter(([n]) => n === 1)).toEqual([[1, false]]);
+  });
+});
+
 describe('тишина, пока модель думает', () => {
   const learned = async (t: ReturnType<typeof room>): Promise<void> => {
     t.emit({ type: 'end-of-turn', turn: 1, expects: 'answer' });

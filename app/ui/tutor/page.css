@@ -81,6 +81,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .table td { border-bottom: 1.5px solid rgba(29, 58, 158, .28); padding: 6px 18px; vertical-align: top; max-width: 330px; }
 .table th + th, .table td + td { border-inline-start: 1.5px solid rgba(29, 58, 158, .28); }
 .term { padding: 4px 0; }
+.term .line, .fix .line { text-align: left; }
 .term .line { line-height: 1.25; }
 .term-word { font-size: 50px !important; font-weight: 700; }
 .term-reading { font-size: 30px !important; color: var(--green); }
@@ -100,7 +101,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .task-translation { margin-top: 6px; font-size: 19px; color: #5b6478; }
 .task-unit { margin-top: 10px; font-size: 18px; color: #5b6478; }
 .task-why { margin-top: 12px; font-size: 19px; color: #a3202a; }
-.options { display: grid; gap: 7px; margin-top: 15px; }
+.choices-list { display: grid; gap: 7px; margin-top: 15px; }
 .option { display: flex; align-items: baseline; gap: 13px; text-align: start; padding: 9px 13px; border: 1.5px solid #ccd4e6; border-radius: 7px; background: #fff; font-size: 21px; line-height: 1.35; }
 .option:hover { border-color: var(--blue); background: #f3f6ff; }
 .option-no { color: var(--blue); font-weight: 700; flex: none; }

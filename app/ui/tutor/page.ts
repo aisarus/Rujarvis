@@ -511,7 +511,7 @@ window.tutor.on((m) => {
       tape.push(m);
       return;
     case 'audio':
-      tape.clip(m.turn, m.n, { samples: m.samples, sampleRate: m.sampleRate });
+      tape.clip(m.turn, m.n, m);
       return;
     case 'murmur':
       tape.push({ type: 'say', turn: m.turn, n: m.n, text: m.text });
