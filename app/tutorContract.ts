@@ -3,7 +3,7 @@
 import type { LessonWish } from '../jarvis/tutor/choose';
 import type { RoomCommand } from '../jarvis/tutor/roomCommands';
 import type { RoomMessage } from '../jarvis/tutor/room';
-import type { BoardPage, InkStroke, LessonStep, SheetChange, SheetThing, TaskCard, Verdict } from '../jarvis/tutor/types';
+import type { BoardPage, InkStroke, LessonStep, SheetArea, SheetChange, SheetThing, TaskCard, Verdict } from '../jarvis/tutor/types';
 
 export const TUTOR_CHANNEL = 'jarvis-tutor';
 
@@ -13,7 +13,8 @@ export interface LessonView {
   courseTitle: string;
   mode: 'course' | 'language';
   step: LessonStep;
-  startedAgoMs: number;
+  /** Сколько урок уже длился, без долгого молчания. */
+  activeMs: number;
   pages: BoardPage[];
   /** Вставленные картинки: номер → сама картинка. */
   pictures: Record<string, string>;
@@ -48,7 +49,7 @@ export type FromPage =
   | { type: 'ready' }
   | { type: 'begin'; wish: LessonWish }
   | { type: 'menu' }
-  | { type: 'played'; turn: number; n: number; kind: 'say' | 'draw'; y?: number }
+  | { type: 'played'; turn: number; n: number; kind: 'say' | 'draw'; y?: number; box?: SheetArea }
   | { type: 'speaking'; on: boolean }
   | { type: 'pen'; down: boolean }
   | { type: 'sheet'; page: number; change: SheetChange }

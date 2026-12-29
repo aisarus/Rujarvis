@@ -6,11 +6,11 @@
  * написанное от руки остаётся на своём месте при любом размере окна.
  */
 
-import katex from 'katex';
-
-import type { BoardItem, BoardPage, SheetChange, SheetThing, Verdict } from '../../../jarvis/tutor/types';
-import { animateDrawing, drawChart, drawMark, drawPlot, drawScheme, INK, svg, type MarkShape } from './drawings';
-import { fillStroke, InkLayer, inkLines, SHEET, strokeBox } from './ink';
+import type { BoardItem, BoardPage, SheetArea, SheetChange, SheetThing, Verdict } from '../../../jarvis/tutor/types';
+import { animateDrawing, drawChart, drawMark, drawPlot, drawScheme, drawSign, INK, type Area } from './drawings';
+import { formula, withMath } from './formula';
+import { fillStroke, InkLayer, inkLines, segmentGap, SHEET, strokeBox } from './ink';
+import { mathParts } from './mathText';
 import { visualRows } from './rich';
 import { newId, ThingLayer, type State } from './things';
 import { T } from './words';
@@ -50,6 +50,8 @@ const HISTORY = 200;
 
 export interface Drawn {
   y?: number;
+  /** Где отмечена запись ученика. */
+  box?: SheetArea;
   done: Promise<void>;
 }
 
@@ -63,26 +65,18 @@ function tag<K extends keyof HTMLElementTagNameMap>(name: K, className = '', tex
   return el;
 }
 
-function formula(tex: string, display: boolean): HTMLElement {
-  const el = tag(display ? 'div' : 'span', display ? 'formula' : 'formula inline');
-  el.dir = 'ltr';
-  el.dataset.plain = tex;
-  katex.render(tex, el, { displayMode: display, throwOnError: false, strict: 'ignore', trust: false, errorColor: INK.blue });
-  return el;
-}
-
-/** Рукописная строка: слова отдельно, чтобы появлялись под пером; `$…$` — формула. */
+/** Рукописная строка: слова отдельно, чтобы появлялись под пером. */
 function handLine(text: string, className = ''): HTMLElement {
   const line = tag('div', `line ${className}`);
   line.dir = 'auto';
-  for (const part of text.split(/(\$[^$]+\$)/u)) {
-    if (/^\$[^$]+\$$/u.test(part)) {
-      const f = formula(part.slice(1, -1), false);
+  for (const part of mathParts(text)) {
+    if (part.math) {
+      const f = formula(part.text, false);
       f.classList.add('word');
       line.append(f);
       continue;
     }
-    for (const word of part.split(/(\s+)/u)) {
+    for (const word of part.text.split(/(\s+)/u)) {
       if (!word) continue;
       if (/^\s+$/u.test(word)) line.append(' ');
       else {
@@ -127,6 +121,8 @@ export class Board {
   private animations: Animation[] = [];
   private writing = false;
   private wroteAt = -10_000;
+  /** Вещи листа до того, как по ним пошёл ластик. */
+  private rubbed: SheetThing[] | null = null;
 
   constructor(
     private readonly viewport: HTMLElement,
@@ -161,8 +157,10 @@ export class Board {
       onChange: (ink, before) => {
         const [x, y] = ink.at(-1)?.points.slice(-3) ?? [];
         if (x !== undefined && y !== undefined) this.focus = { x: x * SHEET, y: y * SHEET };
-        this.commit({ ink, things: this.page.things }, { ink: before, things: this.page.things });
+        this.commit({ ink, things: this.page.things }, { ink: before, things: this.rubbed ?? this.page.things });
+        this.rubbed = null;
       },
+      onErase: (from, to, near) => this.rub(from, to, near),
     });
     this.things.use('pen');
     new ResizeObserver(() => requestAnimationFrame(() => this.fit())).observe(viewport);
@@ -190,8 +188,19 @@ export class Board {
     this.ink.load(next.ink);
     this.things.render(next);
     this.number();
+    this.drawSpots();
     this.grow();
     this.tellSheet();
+  }
+
+  /** Ластик стирает и нарисованные фигуры; текст, таблицы и картинки он не трогает. */
+  private rub(from: [number, number], to: [number, number], near: number): boolean {
+    const left = this.page.things.filter((t) => t.kind !== 'shape' || !touches(outline(t), from, to, near + t.width / 2));
+    if (left.length === this.page.things.length) return false;
+    this.rubbed ??= this.page.things;
+    this.page.things = left;
+    this.things.render(this.page);
+    return true;
   }
 
   private commit(next: State, before: State): void {
@@ -326,8 +335,11 @@ export class Board {
     this.ink.load(this.page.ink);
     this.things.render(this.page);
     this.number();
+    this.drawSpots();
     this.grow();
     this.viewport.scrollTop = 0;
+    // Шрифт надписи мог ещё не приехать: с ним строки другой ширины.
+    void document.fonts.ready.then(() => this.number());
     this.events.onTools();
     this.tellPages();
   }
@@ -356,7 +368,11 @@ export class Board {
 
   draw(item: BoardItem): Drawn {
     this.toLast();
+    if (item.op.op === 'spot') return this.spot(item, item.op);
+    // Место для пометки меряется по листу: карточка, которая ещё приземляется, увела бы черту вверх.
+    if (item.op.op === 'mark') this.finishAnimations();
     const el = this.put(item);
+    if (!el) return { done: Promise.resolve() };
     const y = el instanceof HTMLElement ? el.offsetTop : undefined;
     if (y !== undefined) item.y = y;
     this.page.items.push(item);
@@ -402,10 +418,14 @@ export class Board {
     }
   }
 
-  private put(item: BoardItem, y?: number): HTMLElement | SVGSVGElement {
+  /** Отметить нечего — `null`: черта наугад сбивает хуже, чем её отсутствие. */
+  private put(item: BoardItem, y?: number): HTMLElement | SVGSVGElement | null {
     const op = item.op;
+    if (op.op === 'spot') return null;
     if (op.op === 'mark') {
-      const mark = drawMark(op.kind as MarkShape, this.locate(op.target), op.kind === 'cross' ? INK.red : op.kind === 'underline' ? INK.blue : INK.red);
+      const rows = this.locate(op.target);
+      if (!rows) return null;
+      const mark = drawMark(op.kind, rows);
       mark.dataset.item = item.id;
       this.layer.append(mark);
       return mark;
@@ -487,13 +507,8 @@ export class Board {
     const el = tag('div', `task ${card.kind}`);
     if (HEBREW.test(card.text)) el.dir = 'rtl';
     el.dataset.task = card.id;
-    const text = tag('div', 'task-text');
-    for (const part of card.text.split(/(\$[^$]+\$)/u)) text.append(/^\$[^$]+\$$/u.test(part) ? formula(part.slice(1, -1), false) : part);
-    el.append(text);
-    if (card.translation) {
-      const t = tag('div', 'task-translation', card.translation);
-      el.append(t);
-    }
+    el.append(withMath(tag('div', 'task-text'), card.text));
+    if (card.translation) el.append(withMath(tag('div', 'task-translation'), card.translation));
     if (card.options) {
       const list = tag('div', 'choices-list');
       card.options.forEach((o, i) => {
@@ -502,10 +517,8 @@ export class Board {
         b.dataset.index = String(i);
         b.append(tag('span', 'option-no', String(i + 1)));
         const words = tag('span', 'option-text');
-        words.append(tag('span', '', o.text));
-        if (o.translation && o.translation !== o.text) {
-          words.append(tag('small', '', o.translation));
-        }
+        words.append(withMath(tag('span'), o.text, true));
+        if (o.translation && o.translation !== o.text) words.append(withMath(tag('small'), o.translation, true));
         b.append(words);
         b.addEventListener('click', () => {
           if (!el.classList.contains('correct')) this.events.onChoose(card.id, i);
@@ -520,24 +533,23 @@ export class Board {
   }
 
   /** Отметка красной ручкой: верно, почти, неверно. */
-  verdict(task: string, verdict: Verdict, given: string, why?: string): void {
-    for (const p of this.pages) for (const i of p.items) if (i.op.op === 'task' && i.op.card.id === task) Object.assign(i.op, { verdict, given });
+  verdict(task: string, verdict: Verdict | null, given: string, why?: string): void {
+    for (const p of this.pages) for (const i of p.items) if (i.op.op === 'task' && i.op.card.id === task) Object.assign(i.op, { verdict: verdict ?? undefined, given });
     const el = this.layer.querySelector<HTMLElement>(`[data-task="${CSS.escape(task)}"]`);
-    if (el) this.stamp(el, verdict, given, why, !still());
+    if (!el) return;
+    if (verdict) this.stamp(el, verdict, given, why, !still());
+    else {
+      el.classList.remove('correct', 'partial', 'wrong');
+      el.querySelector('.stamp')?.replaceChildren();
+      el.querySelector('.task-why')?.remove();
+    }
   }
 
   private stamp(el: HTMLElement, verdict: Verdict, given: string, why: string | undefined, lively: boolean): void {
     el.classList.remove('correct', 'partial', 'wrong');
     el.classList.add(verdict);
     const place = el.querySelector('.stamp') as HTMLElement;
-    const sign = svg(74, 62);
-    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    p.setAttribute('d', verdict === 'correct' ? 'M8 34C15 40 21 48 26 56C34 36 48 16 68 5' : verdict === 'wrong' ? 'M12 10C28 24 46 40 62 54M61 8C46 22 28 40 11 55' : 'M8 36C18 22 28 22 37 34S56 46 66 30');
-    p.setAttribute('fill', 'none');
-    p.setAttribute('stroke', verdict === 'correct' ? INK.green : verdict === 'wrong' ? INK.red : INK.amber);
-    p.setAttribute('stroke-width', '6');
-    p.setAttribute('stroke-linecap', 'round');
-    sign.append(p);
+    const sign = drawSign(verdict);
     sign.setAttribute('role', 'img');
     sign.setAttribute('aria-label', verdict === 'correct' ? T('верно', 'correct') : verdict === 'wrong' ? T('неверно', 'wrong') : T('почти', 'almost'));
     place.replaceChildren(sign);
@@ -547,10 +559,13 @@ export class Board {
       option.classList.add(verdict === 'correct' ? 'is-correct' : 'is-wrong');
     } else if (given && given.length < 40) place.append(tag('span', 'given', given));
     let note = el.querySelector<HTMLElement>('.task-why');
+    note?.remove();
     if (why && verdict !== 'correct') {
-      note ??= el.appendChild(tag('div', 'task-why'));
-      note.textContent = why;
-    } else note?.remove();
+      const under = el.offsetTop + el.offsetHeight;
+      note = withMath(el.appendChild(tag('div', 'task-why')), why);
+      // Ниже уже что-то написано: пояснение легло бы поверх, а вслух оно и так прозвучит.
+      if (this.occupied(under, el.offsetTop + el.offsetHeight, el)) note.remove();
+    }
     if (lively) {
       animateDrawing(sign, 420);
       if (verdict === 'wrong') el.animate([{ translate: '0' }, { translate: '-7px' }, { translate: '6px' }, { translate: '-3px' }, { translate: '0' }], { duration: 360 });
@@ -559,50 +574,88 @@ export class Board {
     this.grow();
   }
 
-  /** Показать на строку, написанную учеником. */
-  spot(line: number): Drawn {
-    const found = this.marks()[line - 1];
-    if (!found) return { done: Promise.resolve() };
-    const mark = drawMark('circle', { x: found.left, y: found.top, w: found.right - found.left, h: found.bottom - found.top }, INK.red);
-    mark.classList.add('spot');
-    this.layer.querySelectorAll('.spot').forEach((s) => s.remove());
-    this.layer.append(mark);
-    this.focus = { x: (found.left + found.right) / 2, y: (found.top + found.bottom) / 2 };
-    this.scrollTo(found.top - 60, found.bottom + 60);
-    return { done: still() ? Promise.resolve() : wait(animateDrawing(mark, 600)) };
+  private occupied(from: number, to: number, except: HTMLElement): boolean {
+    const crosses = (top: number, bottom: number): boolean => top < to && bottom > from;
+    const { ink, things } = this.page;
+    return (
+      [...this.layer.querySelectorAll<HTMLElement>('.item')].some((i) => i !== except && crosses(i.offsetTop, i.offsetTop + i.offsetHeight)) ||
+      ink.map(strokeBox).some((b) => crosses(b.y, b.y + b.h)) ||
+      things.map((t) => this.things.box(t)).some((b) => crosses(b.y, b.y + b.h))
+    );
   }
 
-  /** Последнее место, где на листе стоит этот текст; нет — последняя запись целиком. */
-  private locate(target: string): { x: number; y: number; w: number; h: number } {
-    const plain = (s: string): string => s.replace(/[\s​$\\{}]/gu, '').replace(/[−–]/gu, '-').toLowerCase();
-    const want = plain(target);
-    const items = [...this.layer.querySelectorAll<HTMLElement>('.item')].reverse();
-    for (const item of items) {
-      const root = item.querySelector<HTMLElement>('.katex-html') ?? item;
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      let text = '';
-      const map: Array<{ node: Text; at: number }> = [];
-      for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-        for (let i = 0; i < node.data.length; i += 1) {
-          const c = plain(node.data[i] as string);
-          if (!c) continue;
-          text += c;
-          map.push({ node, at: i });
-        }
+  /** Отметить строку ученика: верную галочкой, ошибку красным кружком. */
+  private spot(item: BoardItem, op: Extract<BoardItem['op'], { op: 'spot' }>): Drawn {
+    const found = this.marks()[op.line - 1];
+    if (!found) return { done: Promise.resolve() };
+    const box: SheetArea = [found.left, found.top, found.right - found.left, found.bottom - found.top];
+    op.box = box;
+    this.page.items.push(item);
+    this.drawSpots();
+    this.focus = { x: (found.left + found.right) / 2, y: (found.top + found.bottom) / 2 };
+    this.scrollTo(found.top - 60, found.bottom + 60);
+    const mark = this.layer.querySelector<SVGSVGElement>(`.spot[data-item="${item.id}"]`);
+    return { box, done: still() || !mark ? Promise.resolve() : wait(animateDrawing(mark, 600)) };
+  }
+
+  /** Отметка живёт, пока под ней есть запись и поверх не поставили новую. */
+  private drawSpots(): void {
+    const marks = this.marks();
+    const live = new Set<string>();
+    const taken: SheetArea[] = [];
+    for (const { id, op } of [...this.page.items].reverse()) {
+      if (op.op !== 'spot' || !op.box) continue;
+      const box = op.box;
+      if (taken.some((t) => overlap(t, box)) || !marks.some((m) => overlap([m.left, m.top, m.right - m.left, m.bottom - m.top], box))) continue;
+      taken.push(box);
+      live.add(id);
+      if (this.layer.querySelector(`.spot[data-item="${id}"]`)) continue;
+      const [x, y, w, h] = box;
+      const el = op.mark === 'right' ? drawSign('correct', 0.6) : drawMark('circle', [{ x, y, w, h }], op.mark === 'wrong' ? INK.red : INK.blue);
+      if (op.mark === 'right') {
+        el.style.left = `${Math.min(SHEET - 60, x + w + 14)}px`;
+        el.style.top = `${y + h / 2 - 22}px`;
       }
-      const at = want ? text.lastIndexOf(want) : -1;
-      if (at >= 0) {
-        const range = document.createRange();
-        const first = map[at] as { node: Text; at: number };
-        const last = map[at + want.length - 1] as { node: Text; at: number };
-        range.setStart(first.node, first.at);
-        range.setEnd(last.node, last.at + 1);
-        return this.onSheet(range.getBoundingClientRect());
-      }
-      if (want && item.dataset.plain && plain(item.dataset.plain).includes(want)) return this.onSheet(root.getBoundingClientRect());
+      el.classList.add('mark', 'spot');
+      el.dataset.item = id;
+      this.layer.append(el);
     }
-    const last = items[0];
-    return last ? this.onSheet((last.querySelector('.katex-html') ?? last).getBoundingClientRect()) : { x: LEFT, y: 80, w: 200, h: 40 };
+    this.layer.querySelectorAll<SVGSVGElement>('.spot').forEach((s) => live.has(s.dataset.item ?? '') || s.remove());
+  }
+
+  /** Последнее место, где на листе стоит этот текст, по строкам. */
+  private locate(target: string): Area[] | null {
+    const plain = (s: string): string => s.replace(/[\s\u200b$\\{}]/gu, '').replace(/[−–]/gu, '-').toLowerCase();
+    const items = [...this.layer.querySelectorAll<HTMLElement>('.item')].reverse();
+    const wanted = new Set([plain(target), plain(target.replace(/\\[a-zA-Z]+/gu, '')), plain(target).replace(/^[«"“'.,:;!?]+|[»"”'.,:;!?]+$/gu, '')].filter(Boolean));
+    for (const want of wanted) {
+      for (const item of items) {
+        const root = item.querySelector<HTMLElement>('.katex-html') ?? item;
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let text = '';
+        const map: Array<{ node: Text; at: number }> = [];
+        for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+          for (let i = 0; i < node.data.length; i += 1) {
+            const c = plain(node.data[i] as string);
+            if (!c) continue;
+            text += c;
+            map.push({ node, at: i });
+          }
+        }
+        const at = text.lastIndexOf(want);
+        if (at >= 0) {
+          const range = document.createRange();
+          const first = map[at] as { node: Text; at: number };
+          const last = map[at + want.length - 1] as { node: Text; at: number };
+          range.setStart(first.node, first.at);
+          range.setEnd(last.node, last.at + 1);
+          // Дробь и степень — это много кусочков на разной высоте: их держит общая рамка.
+          return root === item ? textRows([...range.getClientRects()].map((r) => this.onSheet(r))) : [this.onSheet(range.getBoundingClientRect())];
+        }
+        if (item.dataset.plain && plain(item.dataset.plain).includes(want)) return [this.onSheet(root.getBoundingClientRect())];
+      }
+    }
+    return null;
   }
 
   private onSheet(r: DOMRect): { x: number; y: number; w: number; h: number } {
@@ -755,6 +808,42 @@ export class Board {
     return Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1] ?? ''), (ch) => ch.charCodeAt(0));
   }
 }
+
+const overlap = (a: SheetArea, b: SheetArea): boolean => {
+  const w = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]);
+  const h = Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]);
+  return w > 0 && h > Math.min(a[3], b[3]) * 0.4;
+};
+
+function textRows(rects: readonly Area[]): Area[] {
+  const rows: Area[] = [];
+  for (const r of rects) {
+    if (r.w < 0.5) continue;
+    const row = rows.find((o) => Math.min(o.y + o.h, r.y + r.h) - Math.max(o.y, r.y) > Math.min(o.h, r.h) * 0.5);
+    if (!row) {
+      rows.push({ ...r });
+      continue;
+    }
+    const [right, bottom] = [Math.max(row.x + row.w, r.x + r.w), Math.max(row.y + row.h, r.y + r.h)];
+    row.x = Math.min(row.x, r.x);
+    row.y = Math.min(row.y, r.y);
+    row.w = right - row.x;
+    row.h = bottom - row.y;
+  }
+  return rows;
+}
+
+type Point = [number, number];
+
+/** Контур фигуры ломаной — по нему её находит ластик. */
+function outline(t: Extract<SheetThing, { kind: 'shape' }>): Point[] {
+  const { x, y, w, h } = t;
+  if (t.shape === 'line' || t.shape === 'arrow') return [[x, y], [x + w, y + h]];
+  if (t.shape === 'rect') return [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]];
+  return Array.from({ length: 33 }, (_, i): Point => [x + w / 2 + (Math.cos((i * Math.PI) / 16) * w) / 2, y + h / 2 + (Math.sin((i * Math.PI) / 16) * h) / 2]);
+}
+
+const touches = (line: readonly Point[], from: Point, to: Point, near: number): boolean => line.some((p, i) => i > 0 && segmentGap(line[i - 1] as Point, p, from, to) < near);
 
 /** Не успела картинка — репетитор получит хотя бы напечатанное. */
 const LOOK_MS = 4_000;

@@ -70,7 +70,7 @@ function lesson(replies: string[], options: { examine?: (p: string) => Promise<s
       brain, study, brief, lessons: new LessonStore(path.join(dir, 'lessons')), examine: options.examine, now: () => (clock += 1000),
       emit: (e) => {
         events.push(e);
-        if (options.plays !== false && (e.type === 'say' || e.type === 'draw' || e.type === 'page' || e.type === 'spot')) queueMicrotask(() => it.played(e.turn, e.n));
+        if (options.plays !== false && (e.type === 'say' || e.type === 'draw' || e.type === 'page')) queueMicrotask(() => it.played(e.turn, e.n));
       },
     },
     options.record ?? record(),
@@ -79,7 +79,7 @@ function lesson(replies: string[], options: { examine?: (p: string) => Promise<s
 }
 
 const said = (): string[] => events.flatMap((e) => (e.type === 'say' ? [e.text] : []));
-const verdicts = (): string[] => events.flatMap((e) => (e.type === 'verdict' ? [e.verdict] : []));
+const verdicts = (): string[] => events.flatMap((e) => (e.type === 'verdict' && e.verdict ? [e.verdict] : []));
 const outcomes = (): string[] => study.progress(COURSE).events.map((e) => `${e.kind} ${e.outcome}`);
 
 const TASK = '@task {"text":"Среднее чисел 2, 4, 9?","answer":"5","compute":"(2+4+9)/3"}\nСколько выйдет?';
@@ -104,7 +104,9 @@ describe('урок', () => {
     expect(brain.asked[1]).toContain('НЕВЕРНО, эталон 5');
     await it.student({ text: 'Тогда пять' });
     expect(verdicts()).toEqual(['wrong', 'correct']);
-    expect(outcomes()).toEqual(['application failure', 'application success']);
+    // Верно со второго раза, после разбора ошибки, — ещё не знание.
+    expect(outcomes()).toEqual(['application failure']);
+    expect(it.end()).toMatchObject({ own: 0, helped: 1, failed: 0 });
   });
 
   it('репетитор не может похвалить неверный ответ: фраза обрывается и исправляется', async () => {
@@ -159,6 +161,30 @@ describe('урок', () => {
     expect(it.end()).toMatchObject({ own: 0, helped: 1 });
   });
 
+  it('верно с первого раза и без помощи — сам; ошибка в ходе решения — уже нет', async () => {
+    const clean = lesson([TASK, 'Да, пять.']);
+    await clean.it.start('Привет!');
+    await clean.it.student({ text: 'пять' });
+    expect(clean.it.end()).toMatchObject({ own: 1, helped: 0 });
+
+    const corrected = lesson([TASK, 'Не сходится.\n@spot 1 ошибка\nПосмотри на первую строку.', 'Да, пять.']);
+    await corrected.it.start('Привет!');
+    await corrected.it.student({ text: 'проверь ход', board: { png: null, text: '1. напечатано: 2 + 4 + 9 = 14' } });
+    await corrected.it.student({ text: 'пять' });
+    expect(corrected.it.end()).toMatchObject({ own: 0, helped: 1 });
+  });
+
+  it('отметка на записи ученика: ошибка и верное — разные, остаётся там, куда её поставила страница', async () => {
+    const { it } = lesson(['Смотри.', '@spot 1 верно\n@spot 2 ошибка\n@spot 3\nВторая не сошлась.'], { plays: false });
+    await it.start('Привет!');
+    await it.student({ text: 'проверь', board: { png: null, text: '1. напечатано: а\n2. напечатано: б' } });
+    const spots = events.flatMap((e) => (e.type === 'draw' && e.item.op.op === 'spot' ? [{ turn: e.turn, n: e.n, mark: e.item.op.mark }] : []));
+    expect(spots.map((s) => s.mark)).toEqual(['right', 'wrong', 'look']);
+    it.played(spots[0]!.turn, spots[0]!.n, undefined, [10, 20, 30, 40]);
+    it.played(spots[2]!.turn, spots[2]!.n);
+    expect(it.record.pages.flatMap((p) => p.items).map((i) => i.op)).toEqual([{ op: 'spot', line: 1, mark: 'right', box: [10, 20, 30, 40] }]);
+  });
+
   it('число из хода решения попыткой не считается, но модель о нём знает', async () => {
     const { it, brain } = lesson([TASK, 'И дальше?']);
     await it.start('Привет!');
@@ -208,7 +234,28 @@ describe('урок', () => {
     expect(verdicts()).toEqual(['wrong']);
     await it.choose(it.record.tasks[0]?.id ?? '', 1);
     expect(verdicts()).toEqual(['wrong', 'correct']);
-    expect(outcomes()).toEqual(['recognition failure', 'recognition success']);
+    expect(outcomes()).toEqual(['recognition failure']);
+  });
+
+  it('ответ на устный вопрос репетитора к заданию не приписывается', async () => {
+    const words = '@task {"text":"Важен ли порядок?","answer":"Нет"}\nКак думаешь?';
+    const asked: string[] = [];
+    const { it } = lesson([words, '@grade wrong | наоборот\nПосмотри ещё раз.', '@grade correct | да\nТочно.\nА сколько перегородок?'], {
+      examine: async (p) => {
+        asked.push(p);
+        return asked.length === 1 ? '{"verdict":"wrong","feedback":"порядок не важен"}' : '{"verdict":"other","feedback":"это про перегородки"}';
+      },
+    });
+    await it.start('Привет!');
+    await it.student({ text: 'да, важен' });
+    await new Promise((r) => setTimeout(r, 0));
+    await it.student({ text: 'четыре перегородки' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(asked[1]).toContain('Студент: да, важен');
+    expect(asked[1]).toContain('Репетитор: Посмотри ещё раз.');
+    expect(events.flatMap((e) => (e.type === 'verdict' ? [e.verdict] : []))).toEqual(['wrong', 'correct', 'wrong']);
+    expect(it.record.tasks[0]?.attempts.map((a) => a.given)).toEqual(['да, важен']);
+    expect(it.current()?.text).toBe('Важен ли порядок?');
   });
 
   it('ответ словами идёт в прогресс только с согласия второго проверяющего', async () => {

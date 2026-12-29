@@ -3,6 +3,7 @@
 import type { LessonReport } from '../../../jarvis/tutor/types';
 import type { LessonWish } from '../../../jarvis/tutor/choose';
 import type { ChoiceView } from '../../tutorContract';
+import { withMath } from './formula';
 import { T } from './words';
 
 function el<K extends keyof HTMLElementTagNameMap>(name: K, className = '', text?: string): HTMLElementTagNameMap[K] {
@@ -73,6 +74,8 @@ const plural = (n: number, one: string, few: string, many: string): string => {
   return d % 10 === 1 && d !== 11 ? one : d % 10 >= 2 && d % 10 <= 4 && (d < 12 || d > 14) ? few : many;
 };
 
+const thousands = (n: number, lang: string): string => (n < 100_000 ? Math.round(n / 100) / 10 : Math.round(n / 1000)).toLocaleString(lang);
+
 export function reportPanel(r: LessonReport, on: { again(): void; other(): void; close(): void }): HTMLElement[] {
   const out: HTMLElement[] = [el('h1', '', T('Что вышло', 'How it went'))];
   const score = el('div', 'score');
@@ -82,8 +85,8 @@ export function reportPanel(r: LessonReport, on: { again(): void; other(): void;
     score.append(d);
   };
   if (r.own + r.helped + r.failed > 0) {
-    cell(r.own, T('без подсказок', 'solved on your own'), 'ok');
-    if (r.helped) cell(r.helped, T('с подсказкой', 'solved with help'));
+    cell(r.own, T('с первого раза, без помощи', 'first try, no help'), 'ok');
+    if (r.helped) cell(r.helped, T('с помощью или не с первого раза', 'with help or a retry'));
     if (r.failed) cell(r.failed, T('не вышло', 'not solved'), 'bad');
     out.push(score);
   } else out.push(el('p', '', T('Заданий в этот раз не решали.', 'No tasks were attempted this time.')));
@@ -91,13 +94,17 @@ export function reportPanel(r: LessonReport, on: { again(): void; other(): void;
   if (r.mistakes.length) {
     out.push(el('h2', '', T('Где была ошибка', 'Where it went wrong')));
     const list = el('ul');
-    list.append(...r.mistakes.map((m) => el('li', '', m)));
+    list.append(...r.mistakes.map((m) => {
+      const li = el('li');
+      li.dir = 'auto';
+      return withMath(li, m);
+    }));
     out.push(list);
   }
   if (r.cards) out.push(el('p', '', T(`В повторение ${plural(r.cards, 'ушла', 'ушло', 'ушло')} ${r.cards} ${plural(r.cards, 'карточка', 'карточки', 'карточек')}: они ждут в «Учёбе».`, `${r.cards} review ${r.cards === 1 ? 'card is' : 'cards are'} waiting in Study.`)));
   const row = el('div', 'row');
   row.append(press('main', T('Ещё тема', 'Another topic'), on.again), press('plain', T('Выбрать самому', 'Pick one'), on.other), press('plain', T('Закрыть', 'Close'), on.close));
   out.push(row);
-  out.push(el('p', 'spent', T(`${r.minutes} мин, ${r.replies} ${plural(r.replies, 'ответ', 'ответа', 'ответов')} репетитора, ${(Math.round(r.tokens / 100) / 10).toLocaleString('ru')} тыс. токенов из подписки`, `${r.minutes} min, ${r.replies} tutor replies, ${Math.round(r.tokens / 100) / 10}k tokens of your subscription`)));
+  out.push(el('p', 'spent', T(`${r.minutes} мин, ${r.replies} ${plural(r.replies, 'ответ', 'ответа', 'ответов')} репетитора. Из подписки: написано ${thousands(r.tokens, 'ru')} тыс. токенов${r.readTokens ? `, прочитано ${thousands(r.readTokens, 'ru')} тыс., почти всё повторно` : ''}`, `${r.minutes} min, ${r.replies} tutor replies. From your subscription: ${thousands(r.tokens, 'en')}k tokens written${r.readTokens ? `, ${thousands(r.readTokens, 'en')}k read, mostly from cache` : ''}`)));
   return out;
 }

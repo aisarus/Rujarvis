@@ -33,6 +33,11 @@ export function openAnswerPrompt(question: QuizQuestion, answer: string, lecture
     .join('\n');
 }
 
+/** Проверяющий увидел, что ответ был на другой вопрос. */
+export function answersOther(reply: string): boolean {
+  return /"verdict"\s*:\s*"other"/u.test(reply);
+}
+
 export function parseOpenVerdict(reply: string): { verdict: OpenVerdict; feedback: string } {
   const блок = /```(?:json)?\s*([\s\S]*?)```/u.exec(reply)?.[1] ?? reply;
   const от = блок.indexOf('{');

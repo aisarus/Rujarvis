@@ -14,7 +14,7 @@ import type { Lesson, StudentTurn } from './lesson';
 import { isOpener, OPENERS } from './openers';
 import { roomCommand, type RoomCommand } from './roomCommands';
 import type { SpeechDetector } from './vad';
-import type { RoomEvent, SheetChange, SheetLook, SpeechLanguage } from './types';
+import type { RoomEvent, SheetArea, SheetChange, SheetLook, SpeechLanguage } from './types';
 import { headAndTail, joined, speechRuns, withoutStress, type Speech, type TutorVoice } from './voice';
 
 export type RoomMessage =
@@ -296,12 +296,12 @@ export class Room {
   }
 
   /** Страница дошла до строки ленты. */
-  played(turn: number, n: number, kind: 'say' | 'draw', y?: number): void {
+  played(turn: number, n: number, kind: 'say' | 'draw', y?: number, box?: SheetArea): void {
     if (n === MURMUR_N) {
       for (const m of this.murmurs) this.echo.spoke(m.text);
       return;
     }
-    this.lesson.played(turn, n, y);
+    this.lesson.played(turn, n, y, box);
     if (kind !== 'say') return;
     const line = this.lastTurn.find((l) => l.n === n);
     if (line && turn === this.turn) {
@@ -339,6 +339,11 @@ export class Room {
   /** Набранное на клавиатуре. */
   async typed(text: string): Promise<void> {
     if (!text.trim()) return;
+    const command = roomCommand(text);
+    if (command === 'resume' ? this.paused : command) {
+      await this.command(command as RoomCommand);
+      return;
+    }
     this.waits();
     await this.student({ text, typed: true });
   }

@@ -192,7 +192,7 @@ async function stage(): Promise<void> {
   };
   await wait(500);
   await shot('0-готовит');
-  send({ type: 'lesson', view: { id: 'x', title: 'Медиана по сгруппированным данным', courseTitle: 'Описательная статистика', mode: 'course', step: 'explain', startedAgoMs: 184_000, pages: [], pictures: {}, resumed: false, turns: [] } });
+  send({ type: 'lesson', view: { id: 'x', title: 'Медиана по сгруппированным данным', courseTitle: 'Описательная статистика', mode: 'course', step: 'explain', activeMs: 184_000, pages: [], pictures: {}, resumed: false, turns: [] } });
   send({ type: 'hearing', state: 'ready' });
   send({ type: 'thinking', turn: 1 });
   send({ type: 'page', turn: 1, n: n++, title: 'Где середина?' });
@@ -228,6 +228,18 @@ async function stage(): Promise<void> {
   send({ type: 'verdict', task: 'q1', verdict: 'wrong', given: '2', why: 'Самое частое значение это мода, а не медиана.' });
   await wait(900);
   await shot('5-неверно');
+  send({ type: 'page', turn: 1, n: n++, title: 'Формулы в вариантах' });
+  item({ op: 'task', card: { id: 'q3', kind: 'quiz', text: 'איזו נוסחה מתאימה כאשר הסדר לא חשוב ויש חזרה?', translation: 'Какая формула, когда порядок не важен и есть повторение?', options: [{ text: '$\\dfrac{n!}{(n-k)!}$' }, { text: '$\\dbinom{n+k-1}{k}$' }, { text: '\\binom{n}{k}' }, { text: '$n!$' }] } });
+  item({ op: 'task', card: { id: 'q4', kind: 'words', text: '5 друзей берут 2 одинаковых билета в кино, одному могут достаться оба сразу. Важен ли здесь порядок?' } });
+  item({ op: 'mark', kind: 'underline', target: 'могут достаться оба сразу. Важен ли' });
+  item({ op: 'mark', kind: 'underline', target: 'такого текста на листе нет' });
+  say('Выбирай.');
+  await settle();
+  send({ type: 'verdict', task: 'q4', verdict: 'correct', given: '20', why: '' });
+  await wait(700);
+  await shot('5а-формулы-в-вариантах');
+  check('формулы в вариантах нарисованы', (await js<number>(`document.querySelectorAll('.option .katex-html').length`)) === 4 && !(await js<string>(`[...document.querySelectorAll('.option .katex-html')].map((e) => e.innerText).join()`)).includes('$'));
+  check('подчёркнуто только найденное', (await js<number>(`document.querySelectorAll('.mark.underline').length`)) === 1);
   item({ op: 'task', card: { id: 'q2', kind: 'number', text: 'В интервале 20–30 лежит 21 человек, до него накоплено 20. Найди медиану для n = 50.', unit: 'минут' } });
   say('Теперь посчитай сам.');
   await settle();
@@ -242,11 +254,18 @@ async function stage(): Promise<void> {
   await wait(400);
   check('чернила дошли', got.some((m) => m.type === 'sheet' && m.change.ink.length > 10));
   check('строки пронумерованы', (await js<number>(`document.querySelectorAll('.line-no').length`)) === 3, `${await js<number>(`document.querySelectorAll('.line-no').length`)} строк`);
-  send({ type: 'spot', turn: 1, n: n++, line: 3 });
+  send({ type: 'draw', turn: 1, n: n++, item: { id: `s${n}`, op: { op: 'spot', line: 3, mark: 'wrong' } } });
   send({ type: 'verdict', task: 'q2', verdict: 'wrong', given: '22,4', why: '' });
   say('Две первые строки верные, а в третьей ты забыл умножить на ширину.');
   await wait(2600);
   await shot('6-ошибка-в-строке');
+  const spots = (): Promise<number> => js<number>(`document.querySelectorAll('.spot').length`);
+  check('ошибка в строке обведена', (await spots()) === 1);
+  item({ op: 'spot', line: 1, mark: 'right' });
+  say('А первая верная.');
+  await wait(2600);
+  await shot('6а-верная-строка');
+  check('верная строка с галочкой, кружок у ошибки остался', (await spots()) === 2);
   send({ type: 'snapshot', id: 7 });
   for (let i = 0; i < 30 && !got.some((m) => m.type === 'snapshot'); i += 1) await wait(100);
   const snap = got.find((m): m is Extract<FromPage, { type: 'snapshot' }> => m.type === 'snapshot');
@@ -298,7 +317,7 @@ async function tools(got: FromPage[], send: (m: ToPage) => void): Promise<void> 
   };
   await press('#pager [aria-label="Чистый лист"]');
   await wait(500);
-  check('ученик завёл свой лист', last()?.page === 4 && things().length === 0, `лист ${last()?.page}`);
+  check('ученик завёл свой лист', last()?.page === 5 && things().length === 0, `лист ${last()?.page}`);
 
   await tool('Надпись');
   await draw([[120, 60], [121, 60]]);
@@ -377,6 +396,27 @@ async function tools(got: FromPage[], send: (m: ToPage) => void): Promise<void> 
   await wait(300);
   await shot('t4-всё-вместе');
 
+  await press('#pager [aria-label="Чистый лист"]');
+  await wait(400);
+  await tool('Ручка');
+  await write('8-3=5', 130, 60, 1.7);
+  await tool('Линии и фигуры');
+  await tool('Прямоугольник');
+  await draw([[420, 60], [500, 100], [620, 160]]);
+  await wait(500);
+  const drawnBefore = [last()?.change.ink.length ?? 0, things().length];
+  await tool('Ластик');
+  await draw([[110, 85], [640, 100]]);
+  await wait(600);
+  await shot('t7-ластик');
+  check('ластик одним движением стёр всё, по чему прошёл', (last()?.change.ink.length ?? 9) === 0 && things().length === 0, `${drawnBefore.join(' и ')} → ${last()?.change.ink.length} и ${things().length}`);
+  await tool('Отменить');
+  await wait(500);
+  check('стёртое возвращается одним «Отменить»', last()?.change.ink.length === drawnBefore[0] && things().length === drawnBefore[1]);
+  await press('#pager [aria-label="Прошлый лист"]');
+  await wait(400);
+  await toTop();
+
   const asked = Date.now();
   send({ type: 'snapshot', id: 8 });
   for (let i = 0; i < 60 && !got.some((m) => m.type === 'snapshot' && m.id === 8); i += 1) await wait(100);
@@ -387,9 +427,9 @@ async function tools(got: FromPage[], send: (m: ToPage) => void): Promise<void> 
   if (look?.png) writeFileSync(path.join(shots, 't5-снимок-листа.png'), Buffer.from(look.png));
 
   // Тот же лист, загруженный заново, как после возврата к уроку.
-  const pages = got.filter((m): m is Extract<FromPage, { type: 'sheet' }> => m.type === 'sheet').at(-1)?.change as SheetChange;
+  const pages = got.filter((m): m is Extract<FromPage, { type: 'sheet' }> => m.type === 'sheet' && m.page === 5).at(-1)?.change as SheetChange;
   const picture = got.find((m): m is Extract<FromPage, { type: 'picture' }> => m.type === 'picture');
-  send({ type: 'lesson', view: { id: 'x', title: 'Медиана', courseTitle: 'Описательная статистика', mode: 'course', step: 'own', startedAgoMs: 184_000, pages: [{ ...pages, items: [] }], pictures: picture ? { [picture.id]: `data:image/webp;base64,${Buffer.from(picture.bytes).toString('base64')}` } : {}, resumed: true, turns: [] } });
+  send({ type: 'lesson', view: { id: 'x', title: 'Медиана', courseTitle: 'Описательная статистика', mode: 'course', step: 'own', activeMs: 184_000, pages: [{ ...pages, items: [] }], pictures: picture ? { [picture.id]: `data:image/webp;base64,${Buffer.from(picture.bytes).toString('base64')}` } : {}, resumed: true, turns: [] } });
   await wait(900);
   await shot('t6-после-возврата');
   check('после возврата всё на месте', (await js<number>(`document.querySelectorAll('.thing').length`)) === before && (await js<boolean>(`document.querySelector('.image-thing img').naturalWidth > 100`)));
@@ -762,6 +802,22 @@ async function drive(): Promise<void> {
     noise: async () => {
       const cough = Int16Array.from({ length: 48_000 * 0.45 }, (_, i) => (Math.random() - 0.5) * 30_000 * Math.exp(-((i / 48_000 - 0.12) ** 2) / 0.006));
       return mouth.play({ base64: Buffer.from(cough.buffer).toString('base64'), rate: 48_000 });
+    },
+    // Что приходит в уши: микрофон и громкость колонок, кусками по 512 отсчётов, — чтобы разобрать ошибку слуха без окна.
+    record: async (b) => {
+      const room = tutorRoomForCheck();
+      if (!room) return 'урока нет';
+      const chunks: Buffer[] = [];
+      const mic = room.mic.bind(room);
+      room.mic = (frame, playing = 0) => {
+        chunks.push(Buffer.from(Float32Array.from([playing, ...frame]).buffer));
+        mic(frame, playing);
+      };
+      await wait(Number(b.ms ?? 60_000));
+      room.mic = mic;
+      const file = path.join(shots, `уши-${Date.now()}.f32`);
+      writeFileSync(file, Buffer.concat(chunks));
+      return file;
     },
     speakers: async (b) => js(`window.__student.leak(${Number(b.leak ?? 0)}); 'колонки слышны в микрофоне: ${Number(b.leak ?? 0)}'`),
     type: async (b) => it.type(b.text ?? ''),

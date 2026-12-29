@@ -3,7 +3,7 @@
 import rough from 'roughjs';
 
 import type { ChartSpec, SchemeSpec } from '../../../jarvis/tutor/script';
-import type { PlotView, SheetThing } from '../../../jarvis/tutor/types';
+import type { PlotView, SheetThing, Verdict } from '../../../jarvis/tutor/types';
 
 export const INK = { blue: '#1d3a9e', red: '#d02c37', green: '#1d7a52', pencil: '#5b6478', amber: '#c98a10' } as const;
 const SVG = 'http://www.w3.org/2000/svg';
@@ -269,8 +269,20 @@ function edgeOf(from: { x: number; y: number }, to: { x: number; y: number }, bo
 export type MarkShape = 'circle' | 'underline' | 'highlight' | 'box' | 'cross';
 
 /** Пометка вокруг прямоугольника — в координатах листа. */
-export function drawMark(shape: MarkShape, box: { x: number; y: number; w: number; h: number }, color: string = INK.red): SVGSVGElement {
+export interface Area {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const MARK_INK: Record<MarkShape, string> = { circle: INK.amber, box: INK.amber, underline: INK.blue, highlight: INK.amber, cross: INK.red };
+
+/** Красным отмечена только ошибка. `rows` — строки текста: подчёркивается каждая, а не край всего абзаца. */
+export function drawMark(shape: MarkShape, rows: readonly Area[], color: string = MARK_INK[shape]): SVGSVGElement {
   const m = 16;
+  const [x, y] = [Math.min(...rows.map((r) => r.x)), Math.min(...rows.map((r) => r.y))];
+  const box: Area = { x, y, w: Math.max(...rows.map((r) => r.x + r.w)) - x, h: Math.max(...rows.map((r) => r.y + r.h)) - y };
   const el = svg(box.w + m * 2, box.h + m * 2);
   el.style.left = `${box.x - m}px`;
   el.style.top = `${box.y - m}px`;
@@ -280,12 +292,26 @@ export function drawMark(shape: MarkShape, box: { x: number; y: number; w: numbe
   const { w, h } = box;
   if (shape === 'circle') el.appendChild(r.ellipse(m + w / 2, m + h / 2, w + 22, h + 16, pen));
   else if (shape === 'box') el.appendChild(r.rectangle(m - 7, m - 4, w + 14, h + 8, pen));
-  else if (shape === 'underline') el.appendChild(r.line(m - 3, m + h + 3, m + w + 3, m + h + 2, pen));
-  else if (shape === 'highlight') path(el, `M${m - 2} ${m + h * 0.55}H${m + w + 2}`, 'rgba(255,205,60,.55)', Math.max(14, h * 0.72));
+  else if (shape === 'underline' || shape === 'highlight') {
+    for (const row of rows) {
+      const [left, top] = [m + row.x - x, m + row.y - y];
+      if (shape === 'underline') el.appendChild(r.line(left - 3, top + row.h + 3, left + row.w + 3, top + row.h + 2, pen));
+      else path(el, `M${left - 2} ${top + row.h * 0.55}H${left + row.w + 2}`, 'rgba(255,205,60,.55)', Math.max(14, row.h * 0.72));
+    }
+  }
   else {
     el.appendChild(r.line(m, m + 2, m + w, m + h - 2, pen));
     el.appendChild(r.line(m + w, m + 2, m, m + h - 2, pen));
   }
+  return el;
+}
+
+/** Галочка, крестик или волна «почти». */
+export function drawSign(verdict: Verdict, scale = 1): SVGSVGElement {
+  const el = svg(74, 62);
+  el.setAttribute('width', String(74 * scale));
+  el.setAttribute('height', String(62 * scale));
+  path(el, verdict === 'correct' ? 'M8 34C15 40 21 48 26 56C34 36 48 16 68 5' : verdict === 'wrong' ? 'M12 10C28 24 46 40 62 54M61 8C46 22 28 40 11 55' : 'M8 36C18 22 28 22 37 34S56 46 66 30', verdict === 'correct' ? INK.green : verdict === 'wrong' ? INK.red : INK.amber, 6);
   return el;
 }
 

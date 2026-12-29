@@ -99,6 +99,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 /* Задание — вырезанная карточка, приклеенная к листу. */
 .task { --tilt: -.35deg; transform: rotate(var(--tilt)); min-width: 460px; max-width: 800px !important; padding: 20px 92px 20px 24px; background: #fffdf4; color: #26324e; font: 23px/1.42 var(--ui); box-shadow: 0 1px 0 #e6dcc0, 0 9px 20px rgba(40, 50, 80, .17); cursor: default; }
 .task::before { content: ""; position: absolute; left: 44%; top: -13px; width: 96px; height: 26px; background: rgba(240, 180, 55, .38); transform: rotate(-2deg); }
+.task:not(.quiz) { min-height: 124px; }
 .task-text { font-weight: 500; }
 .task-translation { margin-top: 6px; font-size: 19px; color: #5b6478; }
 .task-unit { margin-top: 10px; font-size: 18px; color: #5b6478; }
@@ -108,6 +109,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .option:hover { border-color: var(--blue); background: #f3f6ff; }
 .option-no { color: var(--blue); font-weight: 700; flex: none; }
 .option-text { display: grid; }
+:is(.task-text, .task-translation, .task-why, .slip) .formula.inline { font-size: .95em; }
+.option-text .formula.inline { font-size: 1.05em; }
 .task[dir="rtl"] { padding: 20px 24px 20px 92px; }
 .task[dir="rtl"] .stamp { right: auto; left: 14px; }
 .task-translation, .option small, .task-why { unicode-bidi: plaintext; text-align: start; }
@@ -117,7 +120,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .task.correct .option:not(.is-correct) { opacity: .55; cursor: default; }
 .stamp { position: absolute; right: 14px; top: 12px; display: grid; justify-items: center; }
 .stamp svg { overflow: visible; }
-.stamp .given { font: 700 27px/1 var(--hand); color: #5b6478; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stamp .given { font: 700 27px/1.15 var(--hand); color: #5b6478; max-width: 118px; padding: 0 .22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .line-no { position: absolute; left: 42px; width: 26px; text-align: center; font: 700 24px/26px var(--hand); color: var(--green); opacity: .75; }
 
 /* ——— Записи ученика ——— */

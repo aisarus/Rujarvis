@@ -6,18 +6,19 @@
  * её читать.
  */
 
+import type { SheetArea } from '../../../jarvis/tutor/types';
 import type { ToPage } from '../../tutorContract';
 import type { Clip } from './sound';
 
-export type TapeEntry = Extract<ToPage, { type: 'say' | 'draw' | 'page' | 'spot' }>;
+export type TapeEntry = Extract<ToPage, { type: 'say' | 'draw' | 'page' }>;
 
 export interface TapeEvents {
   /** Нарисовать; `done` — когда перо освободится. */
-  draw(entry: Exclude<TapeEntry, { type: 'say' }>): { y?: number; done: Promise<void> };
+  draw(entry: Exclude<TapeEntry, { type: 'say' }>): { y?: number; box?: SheetArea; done: Promise<void> };
   /** `aside` — «Так…» в раздумье: показать, но в разговор не записывать. */
   caption(text: string, ms: number, aside: boolean): void;
   play(clip: Clip): Promise<void>;
-  played(turn: number, n: number, kind: 'say' | 'draw', y?: number): void;
+  played(turn: number, n: number, kind: 'say' | 'draw', y?: number, box?: SheetArea): void;
   speaking(on: boolean): void;
   /** Всё, что было в ходе, прозвучало и нарисовано: слово ученику. */
   over(): void;
@@ -100,9 +101,9 @@ export class Tape {
       else {
         await this.pen;
         if (!alive()) return;
-        const { y, done } = this.events.draw(entry);
+        const { y, box, done } = this.events.draw(entry);
         this.pen = done;
-        this.events.played(entry.turn, entry.n, 'draw', y);
+        this.events.played(entry.turn, entry.n, 'draw', y, box);
       }
     }
     if (!alive()) return;

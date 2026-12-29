@@ -73,7 +73,7 @@ async function main(): Promise<void> {
   let held = false;
   const view = (m: RoomMessage): void => {
     if (m.type === 'thinking') ended = false;
-    if (m.type === 'say' || m.type === 'draw' || m.type === 'page' || m.type === 'spot') tape.push(m);
+    if (m.type === 'say' || m.type === 'draw' || m.type === 'page') tape.push(m);
     else if (m.type === 'audio') audio.set(m.n, m);
     else if (m.type === 'silent') audio.set(m.n, null);
     else if (m.type === 'cut') { tape.length = 0; audio.clear(); cut += 1; held = false; }

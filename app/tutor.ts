@@ -181,7 +181,7 @@ class Desk {
         this.choice();
         return;
       case 'played':
-        room?.played(m.turn, m.n, m.kind, m.y);
+        room?.played(m.turn, m.n, m.kind, m.y, m.box);
         return;
       case 'speaking':
         room?.setSpeaking(m.on);
@@ -563,7 +563,7 @@ function viewOf(record: LessonRecord, resumed: boolean): Omit<LessonView, 'pictu
     courseTitle: record.courseTitle,
     mode: record.plan.mode,
     step: record.step,
-    startedAgoMs: record.activeMs,
+    activeMs: record.activeMs,
     pages: record.pages,
     currentTask: record.currentTask,
     resumed,

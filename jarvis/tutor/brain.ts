@@ -42,6 +42,7 @@ export interface TutorAnswer {
   aborted: boolean;
   firstTextMs?: number;
   outputTokens: number;
+  readTokens?: number;
   error?: string;
   usageLimited?: boolean;
 }
@@ -213,7 +214,7 @@ export class ClaudeBrain implements TutorBrain {
     pending.letGo.unref?.();
   }
 
-  private done(pending: Pending, result: { ok: boolean; error?: string; outputTokens?: number }): void {
+  private done(pending: Pending, result: { ok: boolean; error?: string; outputTokens?: number; readTokens?: number }): void {
     if (this.pending !== pending) return;
     this.pending = null;
     clearTimeout(pending.silence);
@@ -225,6 +226,7 @@ export class ClaudeBrain implements TutorBrain {
       aborted: pending.aborted,
       firstTextMs: pending.firstTextMs,
       outputTokens: result.outputTokens ?? 0,
+      readTokens: result.readTokens ?? 0,
       ...(result.error && !pending.aborted ? { error: result.error, usageLimited: looksUsageLimited(result.error) } : {}),
     });
   }
@@ -270,10 +272,11 @@ export class ClaudeBrain implements TutorBrain {
     }
     if (raw.type !== 'result') return;
     const failed = raw.is_error === true || (raw.subtype !== undefined && raw.subtype !== 'success');
-    const usage = raw.usage as { output_tokens?: number } | undefined;
+    const usage = raw.usage as { output_tokens?: number; input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } | undefined;
     this.done(pending, {
       ok: !failed,
       outputTokens: usage?.output_tokens ?? 0,
+      readTokens: (usage?.input_tokens ?? 0) + (usage?.cache_read_input_tokens ?? 0) + (usage?.cache_creation_input_tokens ?? 0),
       ...(failed ? { error: typeof raw.result === 'string' && raw.result ? raw.result : String(raw.subtype ?? 'не вышло') } : {}),
     });
   }

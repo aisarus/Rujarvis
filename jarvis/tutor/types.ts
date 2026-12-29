@@ -1,6 +1,6 @@
 /** Урок с репетитором: что хранится на диске и что видит комната. */
 
-import type { BoardOp } from './script';
+import type { BoardOp, SpotOp } from './script';
 
 /** Шаги урока по порядку; репетитор переходит между ними, полоса сверху их показывает. */
 export const LESSON_STEPS = ['recall', 'explain', 'together', 'own', 'check'] as const;
@@ -42,8 +42,12 @@ export interface TaskCard {
 export type BoardItem = { id: string; y?: number } & (
   | { op: Exclude<BoardOp, { op: 'plot' } | { op: 'page' }> }
   | { op: { op: 'plot'; view: PlotView } }
+  | { op: SpotOp & { box?: SheetArea } }
   | { op: { op: 'task'; card: TaskCard; verdict?: Verdict; given?: string } }
 );
+
+/** Левый верхний угол, ширина и высота в единицах листа. */
+export type SheetArea = [x: number, y: number, w: number, h: number];
 
 export interface BoardPage {
   title: string;
@@ -114,6 +118,8 @@ export interface LessonReport {
   next?: string;
   replies: number;
   tokens: number;
+  /** Сколько модель перечитала: конспект и разговор уходят ей с каждым ответом. */
+  readTokens?: number;
 }
 
 export interface LessonRecord {
@@ -136,6 +142,7 @@ export interface LessonRecord {
   cards: number;
   replies: number;
   tokens: number;
+  readTokens?: number;
   report?: LessonReport;
 }
 
@@ -144,9 +151,9 @@ export type RoomEvent =
   | { type: 'say'; turn: number; n: number; text: string }
   | { type: 'draw'; turn: number; n: number; item: BoardItem }
   | { type: 'page'; turn: number; n: number; title: string }
-  | { type: 'spot'; turn: number; n: number; line: number }
   | { type: 'step'; step: LessonStep }
-  | { type: 'verdict'; task: string; verdict: Verdict; given: string; why?: string }
+  /** `null` — зачёт снят: ответ был не на это задание. */
+  | { type: 'verdict'; task: string; verdict: Verdict | null; given: string; why?: string }
   | { type: 'card'; front: string; back: string }
   | { type: 'thinking'; turn: number }
   | { type: 'end-of-turn'; turn: number; expects: 'answer' | 'nothing' }

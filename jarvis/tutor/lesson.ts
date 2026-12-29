@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { tr } from '../locale/language';
-import { parseOpenVerdict } from '../study/openAnswer';
+import { answersOther, parseOpenVerdict } from '../study/openAnswer';
 import type { StudyStore } from '../study/store';
 import type { EvidenceKind } from '../study/types';
 import type { TutorBrain } from './brain';
@@ -19,7 +19,7 @@ import { answerNumber, answerSaid, checkChain, evaluate, numbersIn, rounded, sam
 import { examinerPrompt } from './prompt';
 import { ScriptReader, type PlotSpec, type ScriptOp, type Segment } from './script';
 import type { LessonStore } from './store';
-import { LESSON_STEPS, type BoardItem, type BoardPage, type LessonRecord, type LessonReport, type LessonStep, type PlotView, type RoomEvent, type SheetChange, type SheetLook, type TaskRecord, type Verdict } from './types';
+import { LESSON_STEPS, type BoardItem, type BoardPage, type LessonRecord, type LessonReport, type LessonStep, type PlotView, type RoomEvent, type SheetArea, type SheetChange, type SheetLook, type TaskRecord, type Verdict } from './types';
 
 /** Сколько раз за ход просить модель исправить счёт; дальше ошибка просто не рисуется. */
 const MAX_CORRECTIONS = 2;
@@ -62,6 +62,9 @@ const NOT_LETTER = '(?!\\p{L})';
 const SAYS_RIGHT = new RegExp(`^(?:да|верно|ход верный|правильно|точно|именно|отлично|супер|молодец|вс[её] так|всё верно|yes|right|correct|exactly|great|perfect|נכון|מצוין|בדיוק|כן)${NOT_LETTER}`, 'iu');
 const SAYS_WRONG = new RegExp(`^(?:нет|не совсем|не так|пока не|не сходится|неверно|неправильно|почти|мимо|no|not quite|wrong|almost|incorrect|לא|כמעט)${NOT_LETTER}`, 'iu');
 const HEDGE = /почти|но\s|однако|не\s|almost|but\s|אבל/iu;
+
+/** Просит помочь: решённое после этого — уже не сам. */
+const STUCK = /подска[зж]|намек|наведи|помоги|не знаю|не понима|не понял|с чего начать|\bhint\b|help me|don'?t (?:know|understand)|no idea|רמז|לא יודע|לא הבנתי/iu;
 
 /** Репетитор спорит с тем, что насчитала программа. */
 export function contradicts(sentence: string, verdict: Verdict): boolean {
@@ -128,6 +131,8 @@ export class Lesson {
   private lastTurn: { text: string; image?: Buffer } | null = null;
   private closed = false;
   private finishing: string | null = null;
+  /** С какой реплики идёт разговор о задании: ответ словами судят вместе с ним. */
+  private readonly talkFrom = new Map<string, number>();
   private running: Promise<void> = Promise.resolve();
 
   constructor(
@@ -173,6 +178,7 @@ export class Lesson {
     this.printed = look && !look.png ? look.text : '';
     this.heardNumbers = numbersIn(text);
     this.turnVerdict = null;
+    if (STUCK.test(text)) this.lent();
     if (text) this.record.turns.push({ who: 'student', text, at: this.now() });
     this.precheck(text);
     const board = look ? `[${look.png ? 'Приложен снимок доски. ' : ''}Записи ученика на листе по номерам:\n${look.text}]\n` : '';
@@ -189,14 +195,14 @@ export class Lesson {
   }
 
   hint(): Promise<void> {
-    const task = this.current();
-    if (task) task.helped = true;
+    this.lent();
     this.settleTape();
     this.active();
     return this.reply('[Ученик нажал «Подсказка». Дай одну следующую ступеньку лесенки, не ответ.]');
   }
 
   confused(): Promise<void> {
+    this.lent();
     this.settleTape();
     this.active();
     return this.reply('[Ученик нажал «Не понял». Объясни последнюю мысль другим путём: пример из жизни или рисунок. Короче, чем в прошлый раз.]');
@@ -209,14 +215,22 @@ export class Lesson {
     return this.reply(last.text, last.image);
   }
 
+  /** Открытую задачу дальше решают вдвоём. */
+  private lent(): void {
+    const task = this.current();
+    if (task) task.helped = true;
+  }
+
   /** Строка ленты дошла до ученика: прозвучала или нарисована на высоте `y`. */
-  played(turn: number, n: number, y?: number): void {
+  played(turn: number, n: number, y?: number, box?: SheetArea): void {
     if (turn !== this.turn) return;
     const entry = this.tape.find((t) => t.n === n);
     if (!entry || entry.played) return;
     entry.played = true;
     if (entry.page !== undefined) this.openPage(entry.page);
-    if (entry.item) this.page().items.push(y === undefined ? entry.item : { ...entry.item, y });
+    if (entry.item?.op.op === 'spot') {
+      if (box) this.page().items.push({ ...entry.item, op: { ...entry.item.op, box } });
+    } else if (entry.item) this.page().items.push(y === undefined ? entry.item : { ...entry.item, y });
     if (entry.task) this.record.currentTask = entry.task;
   }
 
@@ -254,6 +268,7 @@ export class Lesson {
     this.closed = true;
     this.abort?.abort();
     this.settleTape();
+    this.active();
     this.save();
     this.d.brain.dispose();
   }
@@ -298,6 +313,7 @@ export class Lesson {
     const answer = await this.d.brain.ask({ text: message, image, signal: control.signal, onText: (delta) => reader.push(delta) });
     if (!control.signal.aborted) reader.finish();
     this.record.tokens += answer.outputTokens;
+    this.record.readTokens = (this.record.readTokens ?? 0) + (answer.readTokens ?? 0);
     if (this.d.brain.sessionId()) this.record.brainSession = this.d.brain.sessionId();
     if (turn !== this.turn || this.closed) return;
 
@@ -353,6 +369,8 @@ export class Lesson {
         this.reject(control, `[Программа сверила ответ: ${this.turnVerdict === 'wrong' ? 'он НЕВЕРНЫЙ' : 'он ВЕРНЫЙ'}. Твоя фраза «${segment.text.slice(0, 60)}» говорит обратное и не прозвучала.]`);
         return;
       }
+      // «Не сходится» на ход решения попыткой не считается, но дальше это уже решение вдвоём.
+      if (this.firstSay && !this.turnVerdict && SAYS_WRONG.test(segment.text)) this.lent();
       this.firstSay = false;
       this.leak(segment.text);
       this.say(segment.text);
@@ -416,9 +434,9 @@ export class Lesson {
         this.graded(op.verdict, op.why, control);
         return;
       case 'spot': {
-        const n = this.tape.length;
-        this.tape.push({ n, kind: 'draw', label: `@spot ${op.line}`, played: false });
-        this.d.emit({ type: 'spot', turn: this.turn, n, line: op.line });
+        const mark = op.mark ?? (this.turnVerdict === 'correct' ? 'right' : this.turnVerdict === 'wrong' ? 'wrong' : 'look');
+        if (mark === 'wrong') this.lent();
+        this.draw({ op: 'spot', line: op.line, mark }, `@spot ${op.line}`);
         return;
       }
       case 'step':
@@ -445,6 +463,7 @@ export class Lesson {
     const old = this.current();
     if (old) old.done = true;
     this.record.tasks.push(task);
+    this.talkFrom.set(task.id, this.record.turns.length);
     const { id, kind, text, translation, unit, options } = task;
     this.draw({ op: 'task', card: { id, kind, text, translation, unit, options } }, `задание «${text}»`, id);
   }
@@ -553,8 +572,8 @@ export class Lesson {
   }
 
   /** Отметка остаётся на доске и после перезапуска. */
-  private paint(taskId: string, verdict: Verdict, given: string): void {
-    for (const page of this.record.pages) for (const item of page.items) if (item.op.op === 'task' && item.op.card.id === taskId) Object.assign(item.op, { verdict, given });
+  private paint(taskId: string, verdict: Verdict | null, given: string): void {
+    for (const page of this.record.pages) for (const item of page.items) if (item.op.op === 'task' && item.op.card.id === taskId) Object.assign(item.op, { verdict: verdict ?? undefined, given });
   }
 
   /** Ответ словами: репетитор говорит своё сразу, а в прогресс идёт только подтверждённое со стороны. */
@@ -567,20 +586,27 @@ export class Lesson {
     }
     const given = [this.said, this.printed].filter(Boolean).join('\n') || 'ответ на доске';
     this.settle(task, verdict, given, why);
+    const attempt = task.attempts.at(-1);
     if (!this.d.examine || this.sawInk) return;
     const material = [this.d.brief?.notes, this.d.brief?.transcript].filter(Boolean).join('\n').slice(0, 9_000);
     void this.d
-      .examine(examinerPrompt(task, given, material))
+      .examine(examinerPrompt(task, given, material, this.talkAbout(task)))
       .then((raw) => {
         if (this.closed) return;
+        if (!attempt || !task.attempts.includes(attempt)) return;
+        const latest = task.attempts.at(-1) === attempt;
+        if (answersOther(raw)) {
+          this.unsettle(task, attempt);
+          return;
+        }
         const second = parseOpenVerdict(raw);
         if (second.verdict === verdict) {
           this.evidence(task, verdict, 'explanation');
           return;
         }
         this.d.log?.(`проверяющий не согласен: ${verdict} → ${second.verdict}`);
-        const last = task.attempts.at(-1);
-        if (last) last.verdict = second.verdict;
+        attempt.verdict = second.verdict;
+        if (!latest) return;
         task.done = second.verdict === 'correct';
         this.paint(task.id, second.verdict, given);
         this.d.emit({ type: 'verdict', task: task.id, verdict: second.verdict, given, why: second.feedback });
@@ -589,6 +615,27 @@ export class Lesson {
         this.save();
       })
       .catch((error: unknown) => this.d.log?.(`проверяющий не ответил: ${error instanceof Error ? error.message : String(error)}`));
+  }
+
+  /** Репетитор отметил ответ на свой устный вопрос: к заданию он не относится. */
+  private unsettle(task: TaskRecord, attempt: TaskRecord['attempts'][number]): void {
+    this.d.log?.(`зачёт снят: ответ не на задание «${task.text.slice(0, 60)}»`);
+    task.attempts.splice(task.attempts.indexOf(attempt), 1);
+    const before = task.attempts.at(-1);
+    task.done = before?.verdict === 'correct';
+    this.paint(task.id, before?.verdict ?? null, before?.given ?? '');
+    this.d.emit({ type: 'verdict', task: task.id, verdict: before?.verdict ?? null, given: before?.given ?? '' });
+    this.save();
+  }
+
+  private talkAbout(task: TaskRecord): string {
+    const from = this.talkFrom.get(task.id) ?? this.record.turns.length - 6;
+    return this.record.turns
+      .slice(Math.max(0, from))
+      .slice(-12)
+      .map((t) => `${t.who === 'tutor' ? 'Репетитор' : 'Студент'}: ${t.text}`)
+      .join('\n')
+      .slice(-3_000);
   }
 
   /** Репетитор сам назвал ответ открытой задачи — дальше это уже не самостоятельное решение. */
@@ -601,7 +648,7 @@ export class Lesson {
   }
 
   private own(task: TaskRecord): boolean {
-    return !task.helped && !task.shown && task.attempts.length <= 2;
+    return !task.helped && !task.shown && task.attempts[0]?.verdict === 'correct';
   }
 
   private topicId(): string | undefined {
@@ -696,6 +743,7 @@ export class Lesson {
       summary,
       replies: this.record.replies,
       tokens: this.record.tokens,
+      readTokens: this.record.readTokens,
     };
     this.record.report = report;
     this.record.endedAt = this.now();

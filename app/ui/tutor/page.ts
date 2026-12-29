@@ -42,7 +42,8 @@ let hears = false;
 let inLesson = false;
 let finished = false;
 let openTask: string | null = null;
-let startedAt = Date.now();
+let countedMs = 0;
+let countedAt = Date.now();
 
 function mood(): LampMood {
   if (paused) return 'paused';
@@ -114,7 +115,6 @@ const lamp = new Lamp($<SVGSVGElement>('lamp'), room, $('viewport'), $('state'),
 const tape = new Tape({
   draw: (entry) => {
     if (entry.type === 'page') return board.newPage(entry.title);
-    if (entry.type === 'spot') return board.spot(entry.line);
     if (entry.item.op.op === 'task') openTask = entry.item.op.card.id;
     const drawn = board.draw(entry.item);
     drawAsks();
@@ -125,7 +125,7 @@ const tape = new Tape({
     if (!aside) log('tutor', text);
   },
   play: (clip) => voice.play(clip),
-  played: (turn, n, kind, y) => send({ type: 'played', turn, n, kind, y }),
+  played: (turn, n, kind, y, box) => send({ type: 'played', turn, n, kind, y, box }),
   speaking: (on) => {
     speaking = on;
     if (on) thinking = false;
@@ -239,16 +239,23 @@ function button(className: string, text: string, onClick: () => void, title?: st
   return b;
 }
 
+let sheetNow = 0;
+/** Кнопки одни и те же: перерисованная под пальцем теряет нажатие. */
+const pager = {
+  back: iconButton('M14 6l-6 6 6 6', T('Прошлый лист', 'Previous sheet'), () => board.show(sheetNow - 1)),
+  where: document.createElement('span'),
+  next: iconButton('M10 6l6 6-6 6', T('Следующий лист', 'Next sheet'), () => board.show(sheetNow + 1)),
+  more: iconButton('M12 5v14M5 12h14', T('Чистый лист', 'New sheet'), () => board.addSheet()),
+};
+$('pager').replaceChildren(pager.back, pager.where, pager.next, pager.more);
+
 function drawPager(current: number, titles: string[]): void {
-  const back = iconButton('M14 6l-6 6 6 6', T('Прошлый лист', 'Previous sheet'), () => board.show(current - 1));
-  back.disabled = current === 0;
-  const next = iconButton('M10 6l6 6-6 6', T('Следующий лист', 'Next sheet'), () => board.show(current + 1));
-  next.disabled = current === titles.length - 1;
-  const where = document.createElement('span');
-  where.textContent = `${current + 1} / ${titles.length}`;
-  where.title = titles[current] ?? '';
-  const more = iconButton('M12 5v14M5 12h14', T('Чистый лист', 'New sheet'), () => board.addSheet());
-  $('pager').replaceChildren(...(titles.length > 1 ? [back, where, next] : []), more);
+  sheetNow = current;
+  pager.back.disabled = current === 0;
+  pager.next.disabled = current === titles.length - 1;
+  pager.where.textContent = `${current + 1} / ${titles.length}`;
+  pager.where.title = titles[current] ?? '';
+  for (const el of [pager.back, pager.where, pager.next]) el.hidden = titles.length < 2;
 }
 
 function drawAsks(): void {
@@ -297,9 +304,13 @@ function drawSteps(step: LessonStep): void {
   );
 }
 
+/** Как и в записи урока: молчание длиннее двух минут не считается. */
+const IDLE_MS = 2 * 60_000;
+const lessonMs = (): number => countedMs + Math.min(IDLE_MS, Date.now() - countedAt);
+
 setInterval(() => {
   if (!inLesson || finished) return;
-  const s = Math.floor((Date.now() - startedAt) / 1000);
+  const s = Math.floor(lessonMs() / 1000);
   $('clock').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }, 1000);
 
@@ -478,7 +489,8 @@ function lesson(view: LessonView): void {
   finished = false;
   paused = false;
   thinking = true;
-  startedAt = Date.now() - view.startedAgoMs;
+  countedMs = view.activeMs;
+  countedAt = Date.now();
   openTask = view.currentTask ?? null;
   $('course').textContent = view.courseTitle;
   $('topic').textContent = view.title;
@@ -506,7 +518,6 @@ window.tutor.on((m) => {
     case 'say':
     case 'draw':
     case 'page':
-    case 'spot':
       turnOpen = true;
       tape.push(m);
       return;
@@ -521,6 +532,8 @@ window.tutor.on((m) => {
       tape.clip(m.turn, m.n, null);
       return;
     case 'thinking':
+      countedMs = lessonMs();
+      countedAt = Date.now();
       thinking = !speaking;
       turnOpen = true;
       break;

@@ -75,12 +75,39 @@ export function fillStroke(c: CanvasRenderingContext2D, s: InkStroke, live = fal
   c.globalAlpha = 1;
 }
 
+type Point = [number, number];
+
+function pointGap(p: Point, a: Point, b: Point): number {
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const long = dx * dx + dy * dy;
+  const t = long === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / long));
+  return Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
+}
+
+/** Расстояние между двумя отрезками; пересеклись — ноль. */
+export function segmentGap(a: Point, b: Point, c: Point, d: Point): number {
+  const side = (p: Point, q: Point, r: Point): number => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) return 0;
+  return Math.min(pointGap(a, c, d), pointGap(b, c, d), pointGap(c, a, b), pointGap(d, a, b));
+}
+
+/** Радиус ластика в единицах листа. */
+const RUBBER = 18;
+
+export function strokeTouched(s: InkStroke, from: Point, to: Point): boolean {
+  const at = (i: number): Point => [(s.points[i] as number) * SHEET, (s.points[i + 1] as number) * SHEET];
+  for (let i = 0; i + 2 < s.points.length; i += 3) if (segmentGap(at(Math.max(0, i - 3)), at(i), from, to) < RUBBER + s.size / 2) return true;
+  return false;
+}
+
 export interface InkEvents {
   onPen(down: boolean): void;
   /** Чем сейчас водят по листу; ничем — перо молчит. */
   tool(): 'pen' | 'marker' | 'eraser' | null;
   /** Чернила поменялись; `before` — какими были до этого движения. */
   onChange(strokes: InkStroke[], before: InkStroke[]): void;
+  /** Ластик прошёл отрезок листа: стёрлось ли что-нибудь, кроме чернил. */
+  onErase(from: [number, number], to: [number, number], near: number): boolean;
 }
 
 export class InkLayer {
@@ -94,6 +121,7 @@ export class InkLayer {
   private scale = 1;
   private frame = 0;
   private before: InkStroke[] | null = null;
+  private rubber: { at: [number, number]; rubbed: boolean } | null = null;
 
   constructor(
     private readonly sheet: HTMLElement,
@@ -170,9 +198,10 @@ export class InkLayer {
     this.pointer = null;
     this.events.onPen(false);
     if (this.before) {
-      const { before } = this;
+      const { before, rubber } = this;
       this.before = null;
-      if (before.length !== this.strokes.length) this.changed(before);
+      this.rubber = null;
+      if (rubber?.rubbed) this.changed(before);
       return;
     }
     if (!this.live) return;
@@ -184,16 +213,20 @@ export class InkLayer {
     this.changed(before);
   }
 
+  /** Между двумя вестями о мыши рука проходит сантиметры: стирает весь отрезок, а не его концы. */
   private erase(e: PointerEvent): void {
     const [x, y] = this.at(e);
-    const near = 14 / SHEET;
-    const left = this.strokes.filter((s) => {
-      for (let i = 0; i + 2 < s.points.length; i += 3) if (Math.hypot((s.points[i] as number) - x, (s.points[i + 1] as number) - y) < near) return false;
-      return true;
-    });
-    if (left.length === this.strokes.length) return;
-    this.strokes = left;
-    this.paint();
+    const to: [number, number] = [x * SHEET, y * SHEET];
+    const rubber = (this.rubber ??= { at: to, rubbed: false });
+    const from = rubber.at;
+    rubber.at = to;
+    const left = this.strokes.filter((s) => !strokeTouched(s, from, to));
+    const gone = left.length < this.strokes.length;
+    if (gone) {
+      this.strokes = left;
+      this.paint();
+    }
+    if (this.events.onErase(from, to, RUBBER) || gone) rubber.rubbed = true;
   }
 
   private paintSoon(): void {

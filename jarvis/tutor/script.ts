@@ -67,14 +67,20 @@ export type BoardOp =
   | { op: 'fix'; wrong: string; right: string; why: string }
   | { op: 'turn'; text: string };
 
+/** Отметить запись ученика: номера стоят на доске. */
+export interface SpotOp {
+  op: 'spot';
+  line: number;
+  mark: 'right' | 'wrong' | 'look';
+}
+
 /** Действия, которые видит программа, а не ученик. */
 export type ControlOp =
   | { op: 'task'; spec: TaskSpec }
   | { op: 'quiz'; key: string }
   | { op: 'answer'; value: string }
   | { op: 'grade'; verdict: 'correct' | 'partial' | 'wrong'; why: string }
-  /** Обвести строку, написанную рукой ученика: номера строк стоят на доске. */
-  | { op: 'spot'; line: number }
+  | (Omit<SpotOp, 'mark'> & { mark?: SpotOp['mark'] })
   | { op: 'step'; id: string }
   | { op: 'card'; front: string; back: string }
   | { op: 'end'; summary: string };
@@ -222,7 +228,8 @@ export function parseOp(name: string, rest: string): ScriptOp {
     case 'spot': {
       const line = Number.parseInt(body, 10);
       if (!(line >= 1)) throw new Error('нет номера строки ученика');
-      return { op: 'spot', line };
+      const mark = /ошиб|невер|не так|wrong|error|mistake/iu.test(body) ? 'wrong' : /верн|правильн|right|correct/iu.test(body) ? 'right' : undefined;
+      return { op: 'spot', line, ...(mark ? { mark } : {}) };
     }
     case 'step':
       return { op: 'step', id: need(body, 'нет имени шага') };
