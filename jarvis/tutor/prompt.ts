@@ -8,7 +8,7 @@
  */
 
 import type { CourseBrief } from './brief';
-import { OPENERS } from './openers';
+import { OPENERS_BY_CASE } from './openers';
 import type { LanguageLevel, SpeechLanguage } from './types';
 
 const SPEECH: Record<SpeechLanguage, string> = { ru: 'по-русски', en: 'по-английски', he: 'на иврите' };
@@ -47,9 +47,10 @@ const TASKS = `ЗАДАНИЯ И ПРОВЕРКА
 
 /** Начала, которые уже озвучены: с ними ответ звучит на секунду раньше. */
 function openers(language: SpeechLanguage): string {
-  const list = OPENERS[language];
-  if (list.length === 0) return '';
-  return ` Лучше всего одна из этих, слово в слово и отдельным предложением, — они озвучены заранее: ${list.join(' ')} Бери ту, что правда подходит по смыслу, и каждый раз другую; не подходит ни одна — скажи свою. Дальше сразу по делу, без второго вступления.`;
+  const { right, wrong, question, lost, any } = OPENERS_BY_CASE[language];
+  return ` Лучше всего одна из этих, слово в слово и отдельным предложением, — они озвучены заранее.
+Ответ верный: ${right.join(' ')} Неверный или неполный: ${wrong.join(' ')} Ученик спросил: ${question.join(' ')} Не понял или расстроился: ${lost.join(' ')} В остальном: ${any.join(' ')}
+Бери из строки про тот случай, который сейчас, и каждый раз другую; не подходит ни одна — скажи свою. Дальше сразу по делу, без второго вступления.`;
 }
 
 function speechRules(language: SpeechLanguage): string {

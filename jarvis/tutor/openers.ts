@@ -6,24 +6,35 @@
 
 import type { SpeechLanguage } from './types';
 
-export const OPENERS: Record<SpeechLanguage, readonly string[]> = {
-  ru: [
-    'Верно.', 'Да, сходится.', 'Именно так.', 'Точно.', 'Ход верный.',
-    'Пока не сходится.', 'Почти.', 'Не совсем.', 'Давай проверим.', 'Тут есть подвох.',
-    'Хороший вопрос.', 'Вопрос честный.', 'Смотри.', 'Сейчас покажу.', 'Давай на примере.', 'Давай разберёмся.', 'Давай проще.', 'Зайдём с другой стороны.', 'Тут легко запутаться.',
-    'Так.', 'Хорошо.', 'Понятно.', 'Идём дальше.', 'Давай попробуем.', 'Ничего страшного.', 'Бывает.', 'Держи ещё один.', 'Теперь твоя очередь.',
-  ],
-  en: [
-    'Right.', 'Exactly.', 'That works.', 'Not quite.', 'Almost.', "Let's check.",
-    'Good question.', 'Fair question.', 'Look.', 'Let me show you.', "Let's take an example.", "Let's see.", 'Try this.',
-    'Okay.', 'Sure.', 'Of course.', 'I see.', 'Oh, really?', 'No problem.', 'Here we go.', 'Your turn.',
-  ],
-  he: [
-    'נכון.', 'בדיוק.', 'מצוין.', 'כמעט.', 'לא בדיוק.',
-    'שאלה טובה.', 'הבנתי.', 'ברור.', 'באמת?', 'איזה יופי.', 'אה, יפה.',
-    'יופי.', 'טוב.', 'אוקיי.', 'סבבה.', 'בטח.', 'בשמחה.', 'אין בעיה.', 'בסדר גמור.',
-  ],
+type Case = 'right' | 'wrong' | 'question' | 'lost' | 'any';
+
+/** По случаям: одним списком модель утешала того, кто просто спросил. */
+export const OPENERS_BY_CASE: Record<SpeechLanguage, Record<Case, readonly string[]>> = {
+  ru: {
+    right: ['Верно.', 'Да, сходится.', 'Именно так.', 'Точно.', 'Ход верный.'],
+    wrong: ['Пока не сходится.', 'Почти.', 'Не совсем.', 'Давай проверим.', 'Тут есть подвох.'],
+    question: ['Хороший вопрос.', 'Смотри.', 'Сейчас покажу.', 'Давай на примере.', 'Давай разберёмся.', 'Тут всё просто.'],
+    lost: ['Давай проще.', 'Зайдём с другой стороны.', 'Тут легко запутаться.', 'Ничего страшного.', 'Бывает.'],
+    any: ['Так.', 'Хорошо.', 'Понятно.', 'Идём дальше.', 'Давай попробуем.', 'Держи ещё один.', 'Теперь твоя очередь.'],
+  },
+  en: {
+    right: ['Right.', 'Exactly.', 'That works.'],
+    wrong: ['Not quite.', 'Almost.', "Let's check."],
+    question: ['Good question.', 'Fair question.', 'Look.', 'Let me show you.', "Let's take an example."],
+    lost: ['No problem.', "Let's see.", 'Try this.'],
+    any: ['Okay.', 'Sure.', 'Of course.', 'I see.', 'Oh, really?', 'Here we go.', 'Your turn.'],
+  },
+  he: {
+    right: ['נכון.', 'בדיוק.', 'מצוין.'],
+    wrong: ['כמעט.', 'לא בדיוק.'],
+    question: ['שאלה טובה.', 'ברור.', 'בטח.', 'בשמחה.'],
+    lost: ['אין בעיה.', 'בסדר גמור.'],
+    any: ['הבנתי.', 'באמת?', 'איזה יופי.', 'אה, יפה.', 'יופי.', 'טוב.', 'אוקיי.', 'סבבה.'],
+  },
 };
+
+const flat = (language: SpeechLanguage): readonly string[] => Object.values(OPENERS_BY_CASE[language]).flat();
+export const OPENERS: Record<SpeechLanguage, readonly string[]> = { ru: flat('ru'), en: flat('en'), he: flat('he') };
 
 /** Одно и то же с точностью до знаков и регистра. */
 export function spokenKey(text: string): string {
