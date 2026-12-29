@@ -172,6 +172,28 @@ jobs:
           echo "речь по кругу: $heard из 12 (нижняя граница 3)"
           test "$heard" -ge 3 || { echo 'речь просела ниже границы'; exit 1; }
 
+      - name: 'Урок с репетитором: голос, слух и лист'
+        if: ${{ !cancelled() }}
+        # Настоящими моделями: сказано голосом урока — расслышано его слухом,
+        # по-русски, по-английски и на иврите. Потом сама комната, без Claude.
+        run: |
+          set -o pipefail
+          cd "$HOME/Library/Application Support/Rujarvis/src"
+          set +e
+          pnpm jarvis:tutor-engines 2>&1 | tee /tmp/tutor-engines.log | tail -14
+          code=$?
+          set -e
+          grep -aq 'Всего' /tmp/tutor-engines.log || { echo 'Проверка голоса и слуха не дошла до итога: судить не по чему.'; exit 1; }
+          test "$code" -eq 0 || { echo "Голос или слух урока не работает (код $code)"; exit 1; }
+          pnpm jarvis:tutor-check -- --stage --shots="$RUNNER_TEMP/tutor-shots" 2>&1 | tail -34
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: tutor-arm64
+          path: ${{ runner.temp }}/tutor-shots
+          if-no-files-found: ignore
+
       - name: Приёмка
         run: |
           set -o pipefail
@@ -726,6 +748,28 @@ jobs:
           cd "$HOME/Library/Application Support/Rujarvis/src"
           pnpm jarvis:login-check 2>&1 | tee /tmp/login.log || true
           grep -aq 'прошло .*macOS: Терминал выполняет команду входа' /tmp/login.log || { echo 'Терминал не выполнил команду входа'; exit 1; }
+
+      - name: 'Урок с репетитором: голос, слух и лист'
+        if: ${{ !cancelled() && matrix.os == 'macos-15-intel' }}
+        # Настоящими моделями: сказано голосом урока — расслышано его слухом,
+        # по-русски, по-английски и на иврите. Потом сама комната, без Claude.
+        run: |
+          set -o pipefail
+          cd "$HOME/Library/Application Support/Rujarvis/src"
+          set +e
+          pnpm jarvis:tutor-engines 2>&1 | tee /tmp/tutor-engines.log | tail -14
+          code=$?
+          set -e
+          grep -aq 'Всего' /tmp/tutor-engines.log || { echo 'Проверка голоса и слуха не дошла до итога: судить не по чему.'; exit 1; }
+          test "$code" -eq 0 || { echo "Голос или слух урока не работает (код $code)"; exit 1; }
+          pnpm jarvis:tutor-check -- --stage --shots="$RUNNER_TEMP/tutor-shots" 2>&1 | tail -34
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && matrix.os == 'macos-15-intel' }}
+        with:
+          name: tutor-intel
+          path: ${{ runner.temp }}/tutor-shots
+          if-no-files-found: ignore
 
       - name: 'Всё поставленное рассчитано на macOS 14 или старше'
         # Маков с macOS 14 у GitHub нет — читаем требования самих программ.

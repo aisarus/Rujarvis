@@ -30,6 +30,10 @@ you can study from that lecture in its Study window.
 - **Then you study.** The Study window: what to review today, a quiz in the language
   of the lecture with a translation and the lecturer's voice from that minute,
   flashcards, exam practice, problems.
+- **A tutor, in trial.** A spoken lesson on your own lectures, or conversation
+  practice in Hebrew and English. The tutor explains out loud and draws on a sheet;
+  you answer out loud, write next to it with the mouse, or type. Claude Code only for
+  now. No live lessons on a Mac yet.
 - **Course files too.** A syllabus, an article, an assignment: drop the file and get
   a walkthrough in your language in Obsidian. Articles and slides also get questions
   in Study; a syllabus or an assignment does not.

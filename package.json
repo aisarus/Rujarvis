@@ -46,6 +46,7 @@
     "jarvis:lecture-model": "tsx scripts/jarvis-lecture-model.ts",
     "jarvis:study-prepare": "tsx scripts/jarvis-study-prepare.ts",
     "jarvis:tutor-check": "node build.mjs && electron dist/qa/tutor-window-check.cjs",
+    "jarvis:tutor-engines": "node build.mjs && electron dist/qa/tutor-engines-check.cjs",
     "jarvis:lesson": "node build.mjs && electron dist/qa/tutor-room.cjs",
     "jarvis:tutor-live": "tsx scripts/tutor-live.ts",
     "jarvis:study-window-check": "node build.mjs && electron dist/qa/study-window-check.cjs",
