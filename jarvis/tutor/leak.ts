@@ -17,7 +17,7 @@ const LEARN_EVERY = 8;
 const PLAYING = 0.003;
 const MARGIN = 1.7;
 /** Тише этой доли колонок в микрофоне, считай, и нет: подавление эха справилось. */
-const AUDIBLE = 0.04;
+const AUDIBLE = 0.02;
 /** И звучать обязано похоже: без эха сходство случайное, до 0,4, с эхом — от 0,65. */
 const ALIKE = 0.5;
 /** Ровный шум тоже дышит: громче фона во столько раз — ещё он. */
@@ -25,8 +25,10 @@ const NOISE_SWING = 1.25;
 /** Комната гулкая: звук гаснет не сразу. */
 const TAIL = 0.72;
 const TAIL_FRAMES = 9;
-/** Детектор речи замолкает позже колонок: столько кусков он ещё договаривает за них. */
-const DETECTOR_TAIL = 14;
+/** Детектор речи замолкает позже колонок: до полутора секунд принимает за голос и тишину комнаты. */
+const DETECTOR_TAIL = 45;
+/** Тише этого не говорят: −66 дБ. */
+const SILENT = 0.0005;
 
 export function loudness(frame: Float32Array): number {
   let sum = 0;
@@ -65,10 +67,11 @@ export class Leak {
     }
     this.sinceLearned += 1;
     if (this.sinceLearned >= LEARN_EVERY || this.share === null) this.learn();
+    if (mic < SILENT) return true;
     const played = this.played(this.mic.length - 1, this.lag);
-    if (played >= PLAYING) return this.share === null || mic < played * this.share * MARGIN;
+    if (played >= PLAYING && (this.share === null || mic < played * this.share * MARGIN)) return true;
     const justPlayed = this.out.slice(-(this.lag + DETECTOR_TAIL)).some((o) => o >= PLAYING);
-    return justPlayed && this.audible && mic < this.noise * 2;
+    return justPlayed && mic < this.noise * 2;
   }
 
   /** Последние куски были голосом ученика: учиться по ним громкости колонок нельзя. */

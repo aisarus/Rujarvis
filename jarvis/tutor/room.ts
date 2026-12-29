@@ -8,7 +8,7 @@
 
 import { matchVoiceControl } from '../voice/interrupts';
 import { EchoGuard } from '../voice/echo';
-import { EAR_FRAME, Ears } from './ears';
+import { EAR_FRAME, EAR_RATE, Ears } from './ears';
 import { Leak, loudness } from './leak';
 import type { Lesson, StudentTurn } from './lesson';
 import { isOpener, OPENERS } from './openers';
@@ -50,7 +50,7 @@ export interface RoomDeps {
 
 const PACES = [0.75, 0.87, 1, 1.12, 1.25];
 /** Модель молчит столько после фразы ученика — репетитор подаёт голос, чтобы не висела тишина. */
-const MURMUR_MS = 2_700;
+const MURMUR_MS = 2_200;
 /** Ни одно не должно звучать как «верно» или «неверно»: ответ ещё не готов. */
 export const MURMURS: Record<SpeechLanguage, readonly string[]> = {
   ru: ['Так…', 'Сейчас…', 'Так, смотри…', 'Сейчас скажу…'],
@@ -61,6 +61,8 @@ export const MURMURS: Record<SpeechLanguage, readonly string[]> = {
 const MURMUR_N = -1;
 /** Тише этого — шум цифровой тишины, а не голос. */
 const SOUND = 0.002;
+/** Он договорил, а «стоп» был уже на языке. */
+const JUST_SPOKE_MS = 1_000;
 /** Перо отпущено, но рука ещё над доской. */
 const PEN_REST_MS = 1_200;
 
@@ -68,12 +70,16 @@ export class Room {
   readonly lesson: Lesson;
   /** Сколько прошло от конца фразы ученика до голоса репетитора, мс. */
   readonly delays: number[] = [];
+  /** То же, но считая и «Так…». */
+  readonly firstSounds: number[] = [];
+  private soundedIn = 0;
   private readonly ears: Ears | null;
   private readonly echo = new EchoGuard({ windowMs: 25_000, keep: 6 });
   private readonly leak = new Leak();
   private speaking = false;
   /** Из колонок что-то звучит прямо сейчас: весть о начале фразы приходит позже её звука. */
   private sounding = false;
+  private soundedAt = -Infinity;
   private asking = false;
   private paused = false;
   private pace = 2;
@@ -100,6 +106,8 @@ export class Room {
   private firstMs = 0;
   /** Тишина между первой фразой ответа и второй, мс. */
   readonly gaps: number[] = [];
+  /** Ход, у которого уже есть звук. */
+  private voiced = 0;
   private murmurTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly d: RoomDeps) {
@@ -123,7 +131,8 @@ export class Room {
             onFalseAlarm: () => d.send({ type: 'unhush' }),
             onPhrase: (text, info) => {
               if (info.interrupted) this.leak.forget(Math.ceil(info.samples / EAR_FRAME));
-              void this.phrase(text, info.interrupted, info.waitedMs);
+              const began = this.now() - (info.samples / EAR_RATE) * 1000;
+              void this.phrase(text, info.interrupted, info.waitedMs, info.interrupted || began - this.soundedAt < JUST_SPOKE_MS);
             },
             log: d.log,
           })
@@ -202,14 +211,17 @@ export class Room {
     this.murmurTimer = setTimeout(() => {
       const at = Math.floor(this.now() / 1000) % Math.max(1, this.murmurs.length);
       const pick = this.murmurs[at];
-      if (!pick || this.closed || this.quiet || this.paused || this.turn !== before + 1 || this.lastTurn.length > 0) return;
+      if (!pick || this.closed || this.quiet || this.paused || this.turn !== before + 1 || this.voiced === this.turn) return;
       this.d.send({ type: 'murmur', turn: this.turn, n: MURMUR_N, text: pick.text, ...pick.speech });
     }, Math.max(0, MURMUR_MS - (this.saidAt === null ? 0 : this.now() - this.saidAt)));
   }
 
   private async speak(turn: number, n: number, text: string): Promise<void> {
     const { voice } = this.d;
-    const silent = (): void => this.d.send({ type: 'silent', turn, n });
+    const silent = (): void => {
+      this.voiced = turn;
+      this.d.send({ type: 'silent', turn, n });
+    };
     if (!voice || this.quiet) {
       silent();
       return;
@@ -241,6 +253,7 @@ export class Room {
             if (this.firstOver !== null) this.firstOver += ms;
           } else if (!sent && this.firstOver !== null) this.gaps.push(Math.max(0, this.now() - this.firstOver));
           sent = true;
+          this.voiced = turn;
           this.d.send({ type: 'audio', turn, n, ...part, share: run.text.length / text.length, more: i < runs.length - 1 });
         } catch (error) {
           // Термин на иврите сказать нечем — фраза вокруг него всё равно звучит.
@@ -279,6 +292,7 @@ export class Room {
   mic(frame: Float32Array, playing = 0): void {
     const own = this.leak.explains(loudness(frame), playing);
     this.sounding = playing > SOUND;
+    if (this.sounding) this.soundedAt = this.now();
     if (!this.ears || !this.d.detector || this.muted || this.quiet || this.closed) return;
     this.ears.frame(frame, this.d.detector.speech(frame), own);
   }
@@ -297,6 +311,10 @@ export class Room {
 
   /** Страница дошла до строки ленты. */
   played(turn: number, n: number, kind: 'say' | 'draw', y?: number, box?: SheetArea): void {
+    if (kind === 'say' && this.saidAt !== null && turn !== this.saidIn && this.soundedIn !== turn) {
+      this.soundedIn = turn;
+      this.firstSounds.push(this.now() - this.saidAt);
+    }
     if (n === MURMUR_N) {
       for (const m of this.murmurs) this.echo.spoke(m.text);
       return;
@@ -430,9 +448,9 @@ export class Room {
     if (this.paused) this.pause(false);
   }
 
-  private async phrase(text: string, interrupted: boolean, waitedMs: number): Promise<void> {
+  private async phrase(text: string, interrupted: boolean, waitedMs: number, overTutor: boolean): Promise<void> {
     if (this.closed) return;
-    const command = roomCommand(text, interrupted);
+    const command = roomCommand(text, overTutor);
     // «Дальше» без паузы — это ученик торопит репетитора, а не снимает паузу.
     if (command === 'resume' ? this.paused : command) {
       this.d.send({ type: 'heard', text, command: true });

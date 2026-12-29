@@ -525,8 +525,7 @@ window.tutor.on((m) => {
       tape.clip(m.turn, m.n, m);
       return;
     case 'murmur':
-      tape.push({ type: 'say', turn: m.turn, n: m.n, text: m.text });
-      tape.clip(m.turn, m.n, m);
+      tape.aside({ type: 'say', turn: m.turn, n: m.n, text: m.text }, m);
       return;
     case 'silent':
       tape.clip(m.turn, m.n, null);

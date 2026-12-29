@@ -12,6 +12,8 @@ import type { Clip } from './sound';
 
 export type TapeEntry = Extract<ToPage, { type: 'say' | 'draw' | 'page' }>;
 
+type SayEntry = Extract<TapeEntry, { type: 'say' }>;
+
 export interface TapeEvents {
   /** Нарисовать; `done` — когда перо освободится. */
   draw(entry: Exclude<TapeEntry, { type: 'say' }>): { y?: number; box?: SheetArea; done: Promise<void> };
@@ -36,6 +38,8 @@ export class Tape {
   private speakingNow = false;
   private ended = false;
   private hushed = false;
+  /** «Так…» на случай, если фразе ещё ждать голоса. */
+  private asideNow: { entry: SayEntry; clip: Clip } | null = null;
   private quietTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -47,6 +51,17 @@ export class Tape {
     this.ended = false;
     this.queue.push(entry);
     if (!this.busy) void this.loop();
+  }
+
+  /** Подать голос, пока ответа нет: раньше фразы, которая ждёт звука, и никогда — поверх уже звучащей. */
+  aside(entry: SayEntry, clip: Clip): void {
+    if (this.busy) {
+      this.asideNow = { entry, clip };
+      this.arrived?.();
+      return;
+    }
+    this.push(entry);
+    this.clip(entry.turn, entry.n, clip);
   }
 
   /** Звук фразы — целиком или кусками; `null` — больше не будет. */
@@ -78,6 +93,7 @@ export class Tape {
     this.busy = false;
     this.queue = [];
     this.clips.clear();
+    this.asideNow = null;
     this.pen = Promise.resolve();
     this.hushed = false;
     this.arrived?.();
@@ -113,10 +129,18 @@ export class Tape {
     else this.quietTimer = setTimeout(() => this.speaking(false), 900);
   }
 
-  private async say(entry: Extract<TapeEntry, { type: 'say' }>, alive: () => boolean): Promise<void> {
+  private async say(entry: SayEntry, alive: () => boolean): Promise<void> {
     const id = key(entry.turn, entry.n);
-    while (alive() && !this.clips.has(id)) await new Promise<void>((resolve) => (this.arrived = resolve));
+    while (alive() && !this.clips.has(id)) {
+      const aside = this.asideNow;
+      this.asideNow = null;
+      if (aside) {
+        this.clip(aside.entry.turn, aside.entry.n, aside.clip);
+        await this.say(aside.entry, alive);
+      } else await new Promise<void>((resolve) => (this.arrived = resolve));
+    }
     if (!alive()) return;
+    this.asideNow = null;
     const sound = this.clips.get(id) ?? { parts: [], whole: true };
     const [first] = sound.parts as Array<Clip & { share?: number }>;
     this.speaking(true);

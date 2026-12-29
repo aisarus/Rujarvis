@@ -838,7 +838,7 @@ async function drive(): Promise<void> {
       await shot(name);
       return path.join(shots, `${name}.png`);
     },
-    look: async () => ({ открыт: tutorWindow() !== null, ...(tutorWindow() ? { состояние: await it.state(), подпись: await js(`document.getElementById('state').textContent`), разговор: await it.talk(), лист: await sheetText() } : {}), задержки_ответа_с: (tutorRoomForCheck()?.delays ?? []).map((d) => Math.round(d / 100) / 10) }),
+    look: async () => ({ открыт: tutorWindow() !== null, ...(tutorWindow() ? { состояние: await it.state(), подпись: await js(`document.getElementById('state').textContent`), разговор: await it.talk(), лист: await sheetText() } : {}), задержки_ответа_с: (tutorRoomForCheck()?.delays ?? []).map((d) => Math.round(d / 100) / 10), до_первого_звука_с: (tutorRoomForCheck()?.firstSounds ?? []).map((d) => Math.round(d / 100) / 10) }),
     wait: async (b) => ({ ход_отдан: await it.turnOver(Number(b.ms ?? 90_000)) }),
     close: async () => (win().close(), 'окно закрыто'),
     saved: async () => {

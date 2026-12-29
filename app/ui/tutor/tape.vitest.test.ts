@@ -55,6 +55,29 @@ describe('лента', () => {
     await tick();
     expect(s.log).toEqual(['говорит', 'say 0', 'фраза 0']);
   });
+  it('«Так…» звучит, пока написанная фраза ждёт голоса, а опоздавшее «Так…» не звучит', async () => {
+    const s = stage();
+    s.tape.push(say(0));
+    s.tape.aside({ type: 'say', turn: 1, n: -1, text: 'Так…' }, clip);
+    await tick();
+    expect(s.log).toEqual(['говорит', 'say -1', 'Так…']);
+    s.tape.clip(1, 0, clip);
+    s.sound();
+    await tick();
+    expect(s.log.slice(3)).toEqual(['say 0', 'фраза 0']);
+    s.tape.aside({ type: 'say', turn: 1, n: -1, text: 'Сейчас…' }, clip);
+    s.tape.push(say(1));
+    s.tape.clip(1, 1, clip);
+    s.sound();
+    await tick();
+    expect(s.log).not.toContain('Сейчас…');
+  });
+  it('модель ещё ничего не написала — «Так…» звучит сразу', async () => {
+    const s = stage();
+    s.tape.aside({ type: 'say', turn: 1, n: -1, text: 'Так…' }, clip);
+    await tick();
+    expect(s.log).toEqual(['говорит', 'say -1', 'Так…']);
+  });
   it('первая фраза кусками: начало звучит сразу, следующая фраза ждёт конца', async () => {
     const s = stage();
     s.tape.push(say(0));

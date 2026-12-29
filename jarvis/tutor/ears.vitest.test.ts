@@ -178,6 +178,21 @@ describe('поверх репетитора', () => {
       expect(r.log).toEqual(log);
     }
   });
+  it('короткое «стоп» не теряется, когда детектор ещё полсекунды принимает тишину за голос', async () => {
+    const r = room(['Стоп.'], speaking);
+    await r.run(true, 64);
+    await r.run(true, 480, true);
+    await r.run(false, 300);
+    expect(r.log).toEqual(['Стоп. (перебил) @224']);
+  });
+  it('щелчок короче слова не распознаётся вовсе', async () => {
+    const r = room(['Стоп.'], speaking);
+    for (let i = 0; i < 6; i += 1) {
+      await r.run(true, 32);
+      await r.run(false, 320);
+    }
+    expect(r.log).toEqual([]);
+  });
   it('«стоп» — самым коротким путём', async () => {
     const r = room(['Стоп'], speaking);
     await r.run(true, 400);

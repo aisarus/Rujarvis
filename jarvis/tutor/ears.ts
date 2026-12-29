@@ -31,6 +31,7 @@ const START_MS = 90;
 /** Столько речи подряд поверх репетитора — придержать его. */
 const HUSH_MS = 220;
 /** «Стоп» звучит короче придержки: команду в таком слове ищем, не трогая голос репетитора. */
+const WORD_FROM_MS = 60;
 const WORD_TAIL_FRAMES = 7;
 const WORD_MS = 1_200;
 /** Первая тишина, на которой фраза уходит в распознавание заранее. */
@@ -103,8 +104,9 @@ export class Ears {
   private phrase: Float32Array[] = [];
   private open = false;
   private voiced = 0;
-  /** Через сколько кусков тишины разобрать короткое слово, сказанное поверх репетитора. */
-  private wordIn = 0;
+  /** Сколько речи набралось в коротком слове поверх репетитора и сколько кусков после него. */
+  private wordMs = 0;
+  private afterWord = 0;
   private silence = 0;
   /** Репетитор придержан, решаем — перебили его или показалось. */
   private hushed = false;
@@ -126,16 +128,20 @@ export class Ears {
     if (!this.open) {
       this.pre.push({ samples, foreign: speech && !own });
       while (this.pre.length * FRAME_MS > PRE_ROLL_LEAKY_MS) this.pre.shift();
-      const before = this.voiced;
       this.voiced = !speech ? 0 : own ? Math.max(0, this.voiced - FRAME_MS / 2) : this.voiced + FRAME_MS;
       const tutor = this.d.tutor();
       if (this.voiced < (tutor.speaking ? HUSH_MS : START_MS)) {
-        if (speech) return;
-        if (tutor.speaking && before >= START_MS) this.wordIn = WORD_TAIL_FRAMES;
-        else if (this.wordIn > 0 && --this.wordIn === 0) void this.word();
+        // Конец слова — по чужому голосу, а не по детектору: тот держит «речь» ещё полсекунды тишины.
+        if (speech && !own) {
+          this.wordMs = Math.max(this.wordMs, this.voiced);
+          this.afterWord = 0;
+        } else if (this.wordMs > 0 && ++this.afterWord === WORD_TAIL_FRAMES) {
+          if (tutor.speaking && this.wordMs >= WORD_FROM_MS) void this.word();
+          this.wordMs = 0;
+        }
         return;
       }
-      this.wordIn = 0;
+      this.wordMs = 0;
       this.open = true;
       this.overTutor = tutor.speaking;
       this.silence = 0;
@@ -267,7 +273,7 @@ export class Ears {
     this.hushedFor = 0;
     this.wentOn = 0;
     this.voiced = 0;
-    this.wordIn = 0;
+    this.wordMs = 0;
     this.silence = 0;
     this.phrase = [];
     this.pre = [];

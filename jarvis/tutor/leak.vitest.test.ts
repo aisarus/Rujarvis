@@ -64,8 +64,21 @@ describe('свой голос из колонок', () => {
   it('колонки смолкли, детектор ещё договаривает — не ученик, а заговоривший тут же — ученик', () => {
     const leak = new Leak();
     for (const out of talk(200, 3)) leak.explains(0.0006 + out * 0.35, out);
-    const after = Array.from({ length: 12 }, () => leak.explains(0.0006, 0));
+    const after = Array.from({ length: 40 }, () => leak.explains(0.0006, 0));
     expect(after.every(Boolean)).toBe(true);
+    expect(leak.explains(0.03, 0)).toBe(false);
+  });
+  it('тихие колонки: и слышны, и после них тишина — не ученик', () => {
+    const leak = new Leak();
+    const tutor = talk(200, 3);
+    tutor.forEach((out, i) => leak.explains(0.0006 + (tutor[i - 1] ?? 0) * 0.03, out));
+    expect(leak.audible).toBe(true);
+    expect(Array.from({ length: 40 }, () => leak.explains(0.0006, 0)).every(Boolean)).toBe(true);
+  });
+  it('подавление эха оставило полную тишину — она тоже не ученик', () => {
+    const leak = new Leak();
+    for (const out of talk(200, 3)) leak.explains(0, out);
+    expect(leak.explains(0, 0)).toBe(true);
     expect(leak.explains(0.03, 0)).toBe(false);
   });
   it('ученик перебил громко — громкость колонок от этого не выросла', () => {

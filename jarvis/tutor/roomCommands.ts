@@ -17,10 +17,10 @@ const PHRASES: Array<[RoomCommand, RegExp]> = [
   ['end', /^(?:(?:давай |всё |все )?(?:законч(?:им|и)(?: урок)?|заканчиваем|конец урока|на сегодня (?:всё|все|хватит))|end (?:the )?lesson|let'?s (?:finish|stop here)|that'?s (?:all|enough) for today|נסיים|סיימנו להיום)$/iu],
 ];
 
-/** «Стоп» поверх голоса из колонок доходит как «Стобу», «Стопл», «Сто был». */
-const MISHEARD_STOP = /^сто(?:[пб]\p{L}{0,2}| был)[.!]?$/iu;
-/** Ещё и «Стогу», «Стодру», «Сток»: такое слово одно и поверх репетитора — «стоп», а в свой ход может быть ответом. */
-const CUT_IN_STOP = /^сто[гкдт]\p{L}{0,3}[.!]?$/iu;
+/** «Стоп» доходит как «Стобу», «Стом», «Стоун», «Сто был». */
+const MISHEARD_STOP = /^сто(?:[пб]\p{L}{0,2}|м\p{L}?|ун| был)[.!]?$/iu;
+/** Ещё и «Стогу», «Сток», «Top»: такое слово одно и поверх репетитора — «стоп», а в свой ход может быть ответом. */
+const CUT_IN_STOP = /^(?:сто[гкдтнх]\p{L}{0,3}|(?:s?top|sop|sto[bp]e?)(?: it)?)[.!]?$/iu;
 
 export function roomCommand(said: string, overTutor = false): RoomCommand | null {
   const control = matchVoiceControl(said)?.control;
