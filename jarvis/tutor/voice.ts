@@ -1,5 +1,5 @@
 /**
- * Голос репетитора: Supertonic 3 через sherpa-onnx, в отдельном потоке.
+ * Голос репетитора: Supertonic 3 через sherpa-onnx, в отдельном процессе.
  *
  * Он живее Piper, которым говорит Джарвис, но впятеро тяжелее, поэтому
  * движок здесь настоящий (sherpa-onnx-node), а не WASM. Слабому компьютеру он
@@ -15,10 +15,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
 
 import { installArchive, type ModelInstallProgress } from '../voice/modelArchive';
 import { decodeWav, encodeWav16 } from '../voice/wav';
+import { startEngine, type Engine } from './engine';
 import { isOpener, spokenKey } from './openers';
 import type { SpeechLanguage } from './types';
 
@@ -113,11 +113,10 @@ export function tidied({ samples, sampleRate }: Speech): Speech {
 }
 
 /** Кодом-строкой: переживает сборку в один файл, как поток синтеза в `voice/tts.ts`. */
-const WORKER = `
-const { parentPort, workerData: d } = require('node:worker_threads');
+const ENGINE = `
 const sherpa = require(d.sherpaPath);
 const tts = new sherpa.OfflineTts({ model: { supertonic: d.files, numThreads: d.threads, debug: false, provider: 'cpu' }, maxNumSentences: 1 });
-parentPort.postMessage({ ready: true });
+port.post({ ready: true });
 let floor = 0;
 const queue = [];
 let busy = false;
@@ -125,21 +124,21 @@ function next() {
   const job = queue.shift();
   if (!job) { busy = false; return; }
   busy = true;
-  if (job.id < floor) { parentPort.postMessage({ id: job.id, dropped: true }); setImmediate(next); return; }
+  if (job.id < floor) { port.post({ id: job.id, dropped: true }); setImmediate(next); return; }
   const started = Date.now();
   try {
     const generationConfig = new sherpa.GenerationConfig({ sid: job.sid, speed: job.speed, numSteps: job.steps, silenceScale: 0.2, extra: { lang: job.lang } });
     // Electron запрещает внешнюю память в буферах: без этого ключа падает с «External buffers are not allowed».
     const out = tts.generate({ text: job.text, sid: job.sid, speed: job.speed, enableExternalBuffer: false, generationConfig });
     const samples = new Float32Array(out.samples);
-    parentPort.postMessage({ id: job.id, samples, sampleRate: out.sampleRate, ms: Date.now() - started }, [samples.buffer]);
+    port.post({ id: job.id, samples, sampleRate: out.sampleRate, ms: Date.now() - started });
   } catch (error) {
-    parentPort.postMessage({ id: job.id, error: String(error && error.message || error) });
+    port.post({ id: job.id, error: String(error && error.message || error) });
   }
   // Очередь чистится между фразами: «замолчи» приходит сообщением, и ему нужен оборот цикла.
   setImmediate(next);
 }
-parentPort.on('message', (m) => {
+port.on((m) => {
   if (m.floor) { floor = m.floor; return; }
   queue.push(m);
   if (!busy) { busy = true; setImmediate(next); }
@@ -158,10 +157,11 @@ export interface LiveVoiceOptions {
 }
 
 export class LiveVoice implements TutorVoice {
-  private worker: Worker | null = null;
+  private engine: Engine | null = null;
   private next = 0;
   private slow = 0;
   private broken = false;
+  private falls = 0;
   private rough = false;
   private readonly kept = new Map<string, Speech>();
   private readonly waiting = new Map<number, { resolve(s: Speech): void; reject(e: Error): void; long: boolean }>();
@@ -169,19 +169,16 @@ export class LiveVoice implements TutorVoice {
   constructor(private readonly o: LiveVoiceOptions) {}
 
   warm(): void {
-    if (this.worker || this.broken) return;
+    if (this.engine || this.broken) return;
     const root = path.join(this.o.installRoot, PACK);
     const find = typeof require === 'function' ? require : createRequire(import.meta.url);
-    const worker = new Worker(WORKER, {
-      eval: true,
-      workerData: {
-        sherpaPath: find.resolve('sherpa-onnx-node'),
-        files: Object.fromEntries(Object.entries(FILES).map(([k, f]) => [k, path.join(root, f)])),
-        threads: Math.max(2, Math.min(6, Math.floor(os.cpus().length / 2))),
-      },
+    const engine = startEngine(ENGINE, {
+      sherpaPath: find.resolve('sherpa-onnx-node'),
+      files: Object.fromEntries(Object.entries(FILES).map(([k, f]) => [k, path.join(root, f)])),
+      threads: Math.max(2, Math.min(6, Math.floor(os.cpus().length / 2))),
     });
-    this.worker = worker;
-    worker.on('message', (m: { id?: number; samples?: Float32Array; sampleRate?: number; ms?: number; error?: string; dropped?: boolean }) => {
+    this.engine = engine;
+    engine.on('message', (m: { id?: number; samples?: Float32Array; sampleRate?: number; ms?: number; error?: string; dropped?: boolean }) => {
       if (m.id === undefined) return;
       const waiter = this.waiting.get(m.id);
       this.waiting.delete(m.id);
@@ -193,17 +190,14 @@ export class LiveVoice implements TutorVoice {
       if (waiter.long) this.judge((m.ms ?? 0) / 1000 / (m.samples.length / m.sampleRate));
       waiter.resolve(tidied({ samples: m.samples, sampleRate: m.sampleRate }));
     });
-    const fail = (why: string): void => {
-      if (this.worker !== worker) return;
-      this.worker = null;
-      this.broken = true;
+    engine.on('end', (why) => {
+      this.engine = null;
+      this.falls += 1;
+      this.broken = this.falls > 1;
       this.o.log?.(`живой голос отказал: ${why}`);
       for (const w of this.waiting.values()) w.reject(new Error(why));
       this.waiting.clear();
-    };
-    worker.on('error', (error) => fail(error.message));
-    worker.on('exit', (code) => fail(`поток вышел с кодом ${code}`));
-    worker.unref();
+    });
   }
 
   /** Не поспевает — сначала грубее синтез; и так не успел несколько фраз подряд — дальше говорит запасной голос. */
@@ -223,13 +217,13 @@ export class LiveVoice implements TutorVoice {
     const ready = this.recall(file);
     if (ready) return ready;
     this.warm();
-    const worker = this.worker;
-    if (!worker) return this.other(text, options);
+    const { engine } = this;
+    if (!engine) return this.other(text, options);
     const id = (this.next += 1);
     try {
       const speech = await new Promise<Speech>((resolve, reject) => {
         this.waiting.set(id, { resolve, reject, long: text.length > 30 });
-        worker.postMessage({ id, text, sid: (options.voice ?? 0) % LIVE_VOICE.speakers, speed: 1.05 * (options.speed ?? 1), steps: options.hurry || this.rough ? STEPS.quick : STEPS.fine, lang: options.language });
+        engine.post({ id, text, sid: (options.voice ?? 0) % LIVE_VOICE.speakers, speed: 1.05 * (options.speed ?? 1), steps: options.hurry || this.rough ? STEPS.quick : STEPS.fine, lang: options.language });
       });
       if (options.keep) this.remember(file, speech);
       return speech;
@@ -278,15 +272,14 @@ export class LiveVoice implements TutorVoice {
   }
 
   drop(): void {
-    this.worker?.postMessage({ floor: this.next + 1 });
+    this.engine?.post({ floor: this.next + 1 });
     this.o.fallback?.drop();
     this.o.hebrew?.drop();
   }
 
   dispose(): void {
-    const worker = this.worker;
-    this.worker = null;
-    void worker?.terminate();
+    this.engine?.stop();
+    this.engine = null;
     for (const w of this.waiting.values()) w.reject(new Error('брошено'));
     this.waiting.clear();
     this.o.fallback?.dispose();

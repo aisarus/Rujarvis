@@ -19,6 +19,8 @@ export const EAR_FRAME = 512;
 const FRAME_MS = (EAR_FRAME / EAR_RATE) * 1000;
 
 const PRE_ROLL_MS = 320;
+/** Поверх репетитора решаем дольше, и начало слова уходит дальше назад. */
+const PRE_ROLL_OVER_MS = 800;
 const START_MS = 90;
 /** Столько речи подряд поверх репетитора — придержать его. */
 const HUSH_MS = 220;
@@ -102,14 +104,16 @@ export class Ears {
   frame(samples: Float32Array, speech: boolean, own = false): void {
     if (!this.open) {
       this.pre.push(samples);
-      while (this.pre.length * FRAME_MS > PRE_ROLL_MS) this.pre.shift();
+      while (this.pre.length * FRAME_MS > PRE_ROLL_OVER_MS) this.pre.shift();
       this.voiced = !speech ? 0 : own ? Math.max(0, this.voiced - FRAME_MS / 2) : this.voiced + FRAME_MS;
       const tutor = this.d.tutor();
       if (this.voiced < (tutor.speaking ? HUSH_MS : START_MS)) return;
       this.open = true;
       this.overTutor = tutor.speaking;
       this.silence = 0;
-      this.phrase = this.pre;
+      // Слышны колонки — в запасе был бы голос репетитора.
+      const back = tutor.speaking && !this.d.leaky?.() ? PRE_ROLL_OVER_MS : PRE_ROLL_MS;
+      this.phrase = this.pre.slice(-Math.floor(back / FRAME_MS));
       this.pre = [];
       if (tutor.speaking) {
         this.hushed = true;

@@ -98,6 +98,23 @@ describe('поверх репетитора', () => {
     await r.run(false, 700);
     expect(r.log).toEqual(['придержал 224', 'Подожди, а почему делим? (перебил) @608']);
   });
+  it('начало слова, сказанного поверх, не обрезается; при слышных колонках запас короткий', async () => {
+    const lengths: number[] = [];
+    for (const leaky of [false, true]) {
+      const ears = new Ears({
+        transcribe: (samples) => {
+          lengths.push(Math.round((samples.length / 16_000) * 1000));
+          return Promise.resolve('Подожди, а почему делим?');
+        },
+        tutor: () => speaking, isEcho: () => false, leaky: () => leaky, onListening: () => undefined, onHush: () => undefined, onFalseAlarm: () => undefined, onPhrase: () => undefined,
+      });
+      for (let i = 0; i < 40; i += 1) ears.frame(FRAME, false);
+      for (let i = 0; i < 30; i += 1) ears.frame(FRAME, true);
+      for (let i = 0; i < 10; i += 1) ears.frame(FRAME, false);
+      await tick();
+    }
+    expect((lengths[0] as number) - (lengths[1] as number)).toBe(480);
+  });
   it.each([['угу'], ['Да, понятно.'], ['[кашель]'], ['это эхо из колонок'], ['Субтитры сделал DimaTorzok']])('%s — показалось, репетитор продолжает', async (text) => {
     const r = room([text], speaking);
     await r.run(true, 400);

@@ -234,7 +234,7 @@ class Desk {
         this.snapshots.delete(id);
         resolve(look);
       };
-      const timer = setTimeout(() => done(null), 2_500);
+      const timer = setTimeout(() => done(null), 5_000);
       this.snapshots.set(id, done);
       this.send({ type: 'snapshot', id });
     });

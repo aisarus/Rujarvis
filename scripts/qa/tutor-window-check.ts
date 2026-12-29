@@ -49,8 +49,10 @@ app.on('web-contents-created', (_event, contents) => {
   // Проверку гоняют и ночью: урок идёт, а колонки молчат.
   contents.setAudioMuted(true);
   if (!process.argv.includes('--voice') && !arg('speak') && !arg('drive')) return;
-  // Микрофон страница просит позже, когда поднялось распознавание.
-  contents.on('dom-ready', () => void contents.executeJavaScript(FAKE_MICROPHONE));
+  // До скриптов страницы: на `dom-ready` урок успевал взять настоящий микрофон.
+  contents.debugger.attach();
+  void contents.debugger.sendCommand('Page.enable');
+  void contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_MICROPHONE });
 });
 
 /** Микрофон, в который говорит проверка: ровный шум комнаты, голос ученика и, по желанию, голос репетитора из колонок. */
@@ -81,7 +83,7 @@ const FAKE_MICROPHONE = `(() => {
     const hiss = c.createBufferSource(); hiss.buffer = noise; hiss.loop = true; connect.call(hiss, lab.out); hiss.start();
     lab.leak = c.createGain(); lab.leak.gain.value = 0; connect.call(lab.leak, lab.out);
   };
-  navigator.mediaDevices.getUserMedia = async () => { room(); return lab.out.stream.clone(); };
+  navigator.mediaDevices.getUserMedia = async () => { room(); window.__student.asked = true; return lab.out.stream.clone(); };
   window.__student = {
     leak: (k) => { room(); lab.leak.gain.value = k; },
     play: (base64, rate, gain = 1) => new Promise((done) => {
@@ -254,7 +256,8 @@ async function stage(): Promise<void> {
   await wait(1200);
   await shot('8-итог');
   send({ type: 'choice', view: { why: 'Такого курса не нашлось. Выбери сам:', resume: { id: 'a', title: 'Дисперсия', course: 'Описательная статистика' }, courses: [{ name: 'Описательная статистика', topics: [{ id: '1', title: 'Медиана по сгруппированным данным', state: 'weak', lecture: 'лекция 4' }, { id: '2', title: 'Дисперсия', state: 'covered', lecture: 'лекция 5' }] }], scenes: [{ target: 'en', level: 'basic', scene: 'возврат бракованных наушников в магазин' }], hebrew: false } });
-  await wait(500);
+  for (let i = 0; i < 50 && !(await js<boolean>(`document.body.innerText.includes('Выбери сам')`)); i += 1) await wait(100);
+  await wait(1500);
   await shot('9-выбор');
   const bad = got.filter((m): m is Extract<FromPage, { type: 'trouble' }> => m.type === 'trouble');
   check('на странице нет ошибок', bad.length === 0, bad.map((b) => b.text).join(' | ').slice(0, 400));
@@ -371,9 +374,12 @@ async function tools(got: FromPage[], send: (m: ToPage) => void): Promise<void> 
   await wait(300);
   await shot('t4-всё-вместе');
 
+  const asked = Date.now();
   send({ type: 'snapshot', id: 8 });
-  for (let i = 0; i < 30 && !got.some((m) => m.type === 'snapshot' && m.id === 8); i += 1) await wait(100);
+  for (let i = 0; i < 60 && !got.some((m) => m.type === 'snapshot' && m.id === 8); i += 1) await wait(100);
   const look = got.find((m): m is Extract<FromPage, { type: 'snapshot' }> => m.type === 'snapshot' && m.id === 8)?.look;
+  const took = Date.now() - asked;
+  check('снимок доски готов за полторы секунды', Boolean(look?.png) && took < 1_500, `${took} мс`);
   check('репетитор получает напечатанное словами', Boolean(look?.text.includes('22,4') && look.text.includes('ряд таблицы: x | f | F')), look?.text.replace(/\n/gu, ' / '));
   if (look?.png) writeFileSync(path.join(shots, 't5-снимок-листа.png'), Buffer.from(look.png));
 
@@ -588,6 +594,12 @@ function studentOf(it: Live) {
   return { spoken, play, heard, until, dispose };
 }
 
+/** Урок слушает подставного ученика, а не комнату. */
+async function ownMicrophone(): Promise<void> {
+  if (await js<boolean>('Boolean(window.__student?.asked)')) return;
+  throw new Error('НЕЧЕМ МЕРИТЬ: урок взял настоящий микрофон');
+}
+
 /** Середина задержек без первой: в первой репетитор читает конспект. */
 function usualDelay(): number {
   const waits = [...(tutorRoomForCheck()?.delays ?? [])].slice(1).sort((a, b) => a - b);
@@ -603,6 +615,7 @@ async function speak(): Promise<void> {
   const scene = target === 'he' ? 'кофе с собой у стойки в кампусе' : 'возврат бракованных наушников в магазин';
   showTutor({ kind: 'language', target, level: 'basic', scene });
   check('репетитор начал', await it.turnOver(240_000));
+  await ownMicrophone();
   await shot('l1-начало');
   const lines: Array<[SpeechLanguage, string, RegExp]> =
     target === 'he'
@@ -649,6 +662,7 @@ async function voice(): Promise<void> {
   const { spoken, play, heard, until } = mouth;
   showTutor({ kind: 'said', subject: arg('course') ?? 'статистикой' });
   check('репетитор начал', await turnOver(240_000));
+  await ownMicrophone();
   for (const text of ['Я думаю, медиана это значение посередине.', 'Не понял, объясни ещё раз на примере.', 'А зачем это вообще нужно в жизни?']) {
     const clip = await spoken(text);
     const before = (await heard()).length;

@@ -2,18 +2,17 @@
  * Голос на иврите: Piper «noa» и ReNikud, который читает текст без огласовок.
  *
  * Обычные голоса Piper здесь не помогут: espeak-ng угадывает иврит неверно.
- * Обе модели (CC BY 4.0) считает onnxruntime-web в отдельном потоке: WASM не
- * спорит за имя onnxruntime.dll с той, что привёз sherpa-onnx-node.
+ * Обе модели (CC BY 4.0) считает onnxruntime-web в отдельном процессе.
  */
 
 import { existsSync } from 'node:fs';
 import { mkdir, rename } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
 
 import { сверитьСумму } from '../voice/gpuWhisper';
 import { downloadFile, type ModelInstallProgress } from '../voice/modelArchive';
+import { startEngine, type Engine } from './engine';
 import { tidied, type SayOptions, type Speech, type TutorVoice } from './voice';
 
 const PACK = 'piper-he_IL-noa-medium';
@@ -49,8 +48,7 @@ export async function installHebrewVoice(installRoot: string, onProgress?: (p: M
 }
 
 /** Кодом-строкой: переживает сборку в один файл, как остальные потоки синтеза. */
-const WORKER = `
-const { parentPort, workerData: d } = require('node:worker_threads');
+const ENGINE = `
 const fs = require('node:fs');
 const ort = require(d.ortPath);
 ort.env.wasm.numThreads = d.threads;
@@ -86,7 +84,7 @@ const SEP = Number(meta.sep_token_id);
 const NONE = '\\u2205';
 const config = JSON.parse(fs.readFileSync(d.config, 'utf8'));
 const models = Promise.all([ort.InferenceSession.create(bytes), ort.InferenceSession.create(fs.readFileSync(d.voice))]);
-models.then(() => parentPort.postMessage({ ready: true }), (e) => { throw e; });
+models.then(() => port.post({ ready: true }), (e) => { throw e; });
 
 const best = (row, among) => { let at = among[0]; for (const i of among) if (row[i] > row[at]) at = i; return at; };
 
@@ -154,22 +152,22 @@ async function speak({ text, speed }) {
 
 let floor = 0;
 let queue = Promise.resolve();
-parentPort.on('message', (m) => {
+port.on((m) => {
   if (m.floor) { floor = m.floor; return; }
   queue = queue.then(async () => {
-    if (m.id < floor) { parentPort.postMessage({ id: m.id, error: 'брошено' }); return; }
+    if (m.id < floor) { port.post({ id: m.id, error: 'брошено' }); return; }
     try {
       const { samples, ipa } = await speak(m);
-      parentPort.postMessage({ id: m.id, samples, ipa, sampleRate: config.audio.sample_rate }, [samples.buffer]);
+      port.post({ id: m.id, samples, ipa, sampleRate: config.audio.sample_rate });
     } catch (error) {
-      parentPort.postMessage({ id: m.id, error: String((error && error.message) || error) });
+      port.post({ id: m.id, error: String((error && error.message) || error) });
     }
   });
 });
 `;
 
 export class HebrewVoice implements TutorVoice {
-  private worker: Worker | null = null;
+  private engine: Engine | null = null;
   private next = 0;
   /** Последнее произношение, МФА — для проверки. */
   ipa = '';
@@ -178,15 +176,12 @@ export class HebrewVoice implements TutorVoice {
   constructor(private readonly installRoot: string) {}
 
   warm(): void {
-    if (this.worker || !hebrewVoiceInstalled(this.installRoot)) return;
+    if (this.engine || !hebrewVoiceInstalled(this.installRoot)) return;
     const find = typeof require === 'function' ? require : createRequire(import.meta.url);
     const root = path.join(this.installRoot, PACK);
-    const worker = new Worker(WORKER, {
-      eval: true,
-      workerData: { ortPath: find.resolve('onnxruntime-web'), threads: 4, g2p: path.join(root, 'renikud.onnx'), voice: path.join(root, 'noa.onnx'), config: path.join(root, 'noa.onnx.json') },
-    });
-    this.worker = worker;
-    worker.on('message', (m: { id?: number; samples?: Float32Array; sampleRate?: number; ipa?: string; error?: string }) => {
+    const engine = startEngine(ENGINE, { ortPath: find.resolve('onnxruntime-web'), threads: 4, g2p: path.join(root, 'renikud.onnx'), voice: path.join(root, 'noa.onnx'), config: path.join(root, 'noa.onnx.json') });
+    this.engine = engine;
+    engine.on('message', (m: { id?: number; samples?: Float32Array; sampleRate?: number; ipa?: string; error?: string }) => {
       if (m.id === undefined) return;
       const waiter = this.waiting.get(m.id);
       this.waiting.delete(m.id);
@@ -197,36 +192,31 @@ export class HebrewVoice implements TutorVoice {
       this.ipa = m.ipa ?? '';
       waiter?.resolve(tidied({ samples: m.samples, sampleRate: m.sampleRate }));
     });
-    const fail = (why: string): void => {
-      if (this.worker !== worker) return;
-      this.worker = null;
+    engine.on('end', (why) => {
+      this.engine = null;
       for (const w of this.waiting.values()) w.reject(new Error(why));
       this.waiting.clear();
-    };
-    worker.on('error', (error) => fail(error.message));
-    worker.on('exit', (code) => fail(`поток вышел с кодом ${code}`));
-    worker.unref();
+    });
   }
 
   say(text: string, options: SayOptions): Promise<Speech> {
     this.warm();
-    const { worker } = this;
-    if (!worker) return Promise.reject(new Error('голос на иврите не установлен'));
+    const { engine } = this;
+    if (!engine) return Promise.reject(new Error('голос на иврите не установлен'));
     const id = (this.next += 1);
     return new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });
-      worker.postMessage({ id, text, speed: options.speed ?? 1 });
+      engine.post({ id, text, speed: options.speed ?? 1 });
     });
   }
 
   drop(): void {
-    this.worker?.postMessage({ floor: this.next + 1 });
+    this.engine?.post({ floor: this.next + 1 });
   }
 
   dispose(): void {
-    const { worker } = this;
-    this.worker = null;
-    void worker?.terminate();
+    this.engine?.stop();
+    this.engine = null;
     for (const w of this.waiting.values()) w.reject(new Error('брошено'));
     this.waiting.clear();
   }

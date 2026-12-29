@@ -680,7 +680,7 @@ export class Board {
     if (!this.hasWork) return null;
     const marks = this.marks();
     const drawn = this.page.ink.length > 0 || this.page.things.some((t) => t.kind === 'shape' || t.kind === 'image');
-    return { text: marks.map((m, i) => `${i + 1}. ${m.text}`).join('\n'), png: drawn ? await this.snapshot(marks) : null };
+    return { text: marks.map((m, i) => `${i + 1}. ${m.text}`).join('\n'), png: drawn ? await Promise.race([this.snapshot(marks), wait(LOOK_MS).then(() => null)]) : null };
   }
 
   /** Крупно, с номерами и без тени от лампы; написанное репетитором бледнее. */
@@ -693,7 +693,8 @@ export class Board {
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(SHEET * scale);
     canvas.height = Math.ceil(height * scale);
-    const c = canvas.getContext('2d') as CanvasRenderingContext2D;
+    // Без видеокарты: занятая игрой, она отдавала бы картинку секундами.
+    const c = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
     c.fillStyle = '#fff';
     c.fillRect(0, 0, canvas.width, canvas.height);
     c.setTransform(scale, 0, 0, scale, 0, -top * scale);
@@ -745,10 +746,13 @@ export class Board {
     c.font = 'bold 24px sans-serif';
     c.fillStyle = '#d02c37';
     marks.forEach((m, i) => c.fillText(`${i + 1}.`, beside(m) - 6, (m.top + m.bottom) / 2 + 9));
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+    // `toBlob` ждёт, пока странице нечего делать, — до четырёх секунд.
+    return Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1] ?? ''), (ch) => ch.charCodeAt(0));
   }
 }
+
+/** Не успела картинка — репетитор получит хотя бы напечатанное. */
+const LOOK_MS = 4_000;
 
 /** Номер стоит слева от записи, но не за краем листа. */
 const beside = (m: Mark): number => (m.left < 175 ? 42 : m.left - 38);

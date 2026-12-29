@@ -5,13 +5,10 @@ import { LessonHearing } from './hearing';
 
 class Fake extends EventEmitter {
   sent: Array<{ id?: number; stale?: number }> = [];
-  postMessage(m: { id?: number; stale?: number }): void {
+  post(m: { id?: number; stale?: number }): void {
     this.sent.push(m);
   }
-  terminate(): Promise<number> {
-    return Promise.resolve(0);
-  }
-  unref(): void {}
+  stop(): void {}
 }
 
 const room = () => {
@@ -57,7 +54,7 @@ describe('слух урока', () => {
     const { ears, workers, log } = room();
     for (const n of [0, 1]) {
       const heard = ears.hear(SOUND).catch((e: Error) => e.message);
-      workers[n]?.emit('error', new Error('нет памяти'));
+      workers[n]?.emit('end', 'нет памяти');
       expect(await heard).toBe('нет памяти');
     }
     expect(ears.able).toBe(false);
