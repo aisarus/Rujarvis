@@ -546,7 +546,7 @@ window.tutor.on((m) => {
       break;
     case 'heard':
       mine(m.text);
-      thinking = true;
+      if (!m.command) thinking = true;
       break;
     case 'paused':
       paused = m.on;

@@ -126,6 +126,16 @@ describe('тишина, пока модель думает', () => {
     expect(t.r.delays).toEqual([]);
   });
 
+  it('«стоп» посреди раздумья отдаёт ход ученику и тоже молчит', async () => {
+    const t = room();
+    await learned(t);
+    await t.r.typed('пять');
+    await t.r.command('stop');
+    expect(t.sent.at(-1)).toMatchObject({ type: 'end-of-turn', expects: 'answer' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(t.kinds()).not.toContain('murmur');
+  });
+
   it('на паузе и после закрытия молчит', async () => {
     const t = room();
     await learned(t);

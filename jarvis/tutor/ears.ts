@@ -13,6 +13,7 @@
  */
 
 import { matchVoiceControl } from '../voice/interrupts';
+import { roomCommand } from './roomCommands';
 
 export const EAR_RATE = 16_000;
 export const EAR_FRAME = 512;
@@ -29,6 +30,9 @@ const LEAD_FRAMES = 3;
 const START_MS = 90;
 /** Столько речи подряд поверх репетитора — придержать его. */
 const HUSH_MS = 220;
+/** «Стоп» звучит короче придержки: команду в таком слове ищем, не трогая голос репетитора. */
+const WORD_TAIL_FRAMES = 7;
+const WORD_MS = 1_200;
 /** Первая тишина, на которой фраза уходит в распознавание заранее. */
 const PEEK_MS = 240;
 const DONE_MS = 480;
@@ -88,11 +92,19 @@ export function heardText(raw: string): string {
   return text;
 }
 
+function joined(frames: readonly Float32Array[]): Float32Array {
+  const out = new Float32Array(frames.length * EAR_FRAME);
+  frames.forEach((f, i) => out.set(f, i * EAR_FRAME));
+  return out;
+}
+
 export class Ears {
   private pre: Array<{ samples: Float32Array; foreign: boolean }> = [];
   private phrase: Float32Array[] = [];
   private open = false;
   private voiced = 0;
+  /** Через сколько кусков тишины разобрать короткое слово, сказанное поверх репетитора. */
+  private wordIn = 0;
   private silence = 0;
   /** Репетитор придержан, решаем — перебили его или показалось. */
   private hushed = false;
@@ -114,9 +126,16 @@ export class Ears {
     if (!this.open) {
       this.pre.push({ samples, foreign: speech && !own });
       while (this.pre.length * FRAME_MS > PRE_ROLL_LEAKY_MS) this.pre.shift();
+      const before = this.voiced;
       this.voiced = !speech ? 0 : own ? Math.max(0, this.voiced - FRAME_MS / 2) : this.voiced + FRAME_MS;
       const tutor = this.d.tutor();
-      if (this.voiced < (tutor.speaking ? HUSH_MS : START_MS)) return;
+      if (this.voiced < (tutor.speaking ? HUSH_MS : START_MS)) {
+        if (speech) return;
+        if (tutor.speaking && before >= START_MS) this.wordIn = WORD_TAIL_FRAMES;
+        else if (this.wordIn > 0 && --this.wordIn === 0) void this.word();
+        return;
+      }
+      this.wordIn = 0;
       this.open = true;
       this.overTutor = tutor.speaking;
       this.silence = 0;
@@ -148,6 +167,12 @@ export class Ears {
     if (this.silence >= PEEK_MS && !this.peek) this.look();
     if (this.peek?.text && !this.hushed && this.d.penBusy?.()) return;
     if (this.peek && this.peek.text !== null && this.silence >= this.patience(this.peek.text, this.peek.end)) this.finish();
+  }
+
+  private async word(): Promise<void> {
+    const audio = joined(this.pre.slice(-Math.floor(WORD_MS / FRAME_MS)).map((p) => p.samples));
+    const text = heardText(await this.d.transcribe(audio).catch(() => ''));
+    if (!this.open && roomCommand(text) !== null) this.d.onPhrase(text, { interrupted: true, samples: audio.length, waitedMs: WORD_TAIL_FRAMES * FRAME_MS });
   }
 
   /** Сколько миллисекунд назад поверх колонок заговорил кто-то ещё. */
@@ -207,9 +232,7 @@ export class Ears {
   }
 
   private sound(): Float32Array {
-    const out = new Float32Array(this.phrase.length * EAR_FRAME);
-    this.phrase.forEach((f, i) => out.set(f, i * EAR_FRAME));
-    return out;
+    return joined(this.phrase);
   }
 
   private finish(why?: string): void {
@@ -244,6 +267,7 @@ export class Ears {
     this.hushedFor = 0;
     this.wentOn = 0;
     this.voiced = 0;
+    this.wordIn = 0;
     this.silence = 0;
     this.phrase = [];
     this.pre = [];

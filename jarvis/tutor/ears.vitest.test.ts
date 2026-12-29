@@ -169,6 +169,15 @@ describe('поверх репетитора', () => {
     await r.run(false, 500);
     expect(r.log.at(-1)).toBe('Стоп. (перебил) @288');
   });
+  it('«стоп» короче придержки всё равно слышен, а «угу» и стук голос не трогают', async () => {
+    for (const [text, log] of [['Стоп.', ['Стоп. (перебил) @224']], ['Угу.', []], ['', []], ['Пять.', []]] as const) {
+      const r = room([text], speaking);
+      await r.run(false, 1_000);
+      await r.run(true, 160);
+      await r.run(false, 600);
+      expect(r.log).toEqual(log);
+    }
+  });
   it('«стоп» — самым коротким путём', async () => {
     const r = room(['Стоп'], speaking);
     await r.run(true, 400);

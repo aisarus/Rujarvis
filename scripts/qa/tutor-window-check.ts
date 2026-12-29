@@ -721,13 +721,13 @@ async function voice(): Promise<void> {
     const replies = answers();
     await play(await spoken('Стоп.'));
     await wait(4_000);
-    if ((await state()) !== 'speaking' && answers() === replies) stopped = i;
+    if ((await state()) === 'listening' && answers() === replies) stopped = i;
     else {
       misheard.push(...(await heard()).slice(said));
       await turnOver();
     }
   }
-  check('на «стоп» замолчал и не ответил', stopped > 0, `с ${stopped}-го раза${misheard.length ? `, до того: ${misheard.join(' | ')}` : ''}`);
+  check('на «стоп» замолчал и отдал ход', stopped > 0, `с ${stopped}-го раза${misheard.length ? `, до того: ${misheard.join(' | ')}` : ''}`);
   console.log((await talk()).join('\n'));
   check('обычный ответ начинается в пределах 3 с', usualDelay() <= 3_000, `середина ${(usualDelay() / 1000).toFixed(1)} с`);
   mouth.dispose();

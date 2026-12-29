@@ -29,7 +29,8 @@ export type RoomMessage =
   | { type: 'unhush' }
   | { type: 'cut' }
   | { type: 'listening'; on: boolean }
-  | { type: 'heard'; text: string }
+  /** `command` — слово управления комнатой: думать над ним репетитор не будет. */
+  | { type: 'heard'; text: string; command?: boolean }
   | { type: 'paused'; on: boolean }
   | { type: 'pace'; speed: number };
 
@@ -360,6 +361,9 @@ export class Room {
       case 'stop':
         this.cut();
         this.lesson.interrupt();
+        if (this.murmurTimer) clearTimeout(this.murmurTimer);
+        this.saidAt = null;
+        this.d.send({ type: 'end-of-turn', turn: this.turn, expects: 'answer' });
         return;
       case 'pause':
         this.pause(true);
@@ -426,7 +430,7 @@ export class Room {
     const command = roomCommand(text);
     // «Дальше» без паузы — это ученик торопит репетитора, а не снимает паузу.
     if (command === 'resume' ? this.paused : command) {
-      this.d.send({ type: 'heard', text });
+      this.d.send({ type: 'heard', text, command: true });
       await this.command(command as RoomCommand);
       return;
     }
