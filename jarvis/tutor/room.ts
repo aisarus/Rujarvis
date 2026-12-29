@@ -15,7 +15,7 @@ import { isOpener, OPENERS } from './openers';
 import { roomCommand, type RoomCommand } from './roomCommands';
 import type { SpeechDetector } from './vad';
 import type { RoomEvent, SheetChange, SheetLook, SpeechLanguage } from './types';
-import { headAndTail, speechRuns, withoutStress, type Speech, type TutorVoice } from './voice';
+import { headAndTail, joined, speechRuns, withoutStress, type Speech, type TutorVoice } from './voice';
 
 export type RoomMessage =
   | RoomEvent
@@ -465,30 +465,4 @@ export class Room {
     this.lesson.close();
     this.d.voice?.dispose();
   }
-}
-
-/** Куски разных голосов → один звук: у Piper и Supertonic разная частота. */
-export function joined(parts: readonly Speech[]): Speech | null {
-  if (parts.length <= 1) return parts[0] ?? null;
-  const sampleRate = Math.max(...parts.map((p) => p.sampleRate));
-  const gap = Math.round(sampleRate * 0.06);
-  const pieces = parts.map((p) => (p.sampleRate === sampleRate ? p.samples : stretched(p.samples, sampleRate / p.sampleRate)));
-  const out = new Float32Array(pieces.reduce((n, p) => n + p.length + gap, -gap));
-  let at = 0;
-  for (const piece of pieces) {
-    out.set(piece, at);
-    at += piece.length + gap;
-  }
-  return { samples: out, sampleRate };
-}
-
-function stretched(samples: Float32Array, ratio: number): Float32Array {
-  const out = new Float32Array(Math.floor(samples.length * ratio));
-  for (let i = 0; i < out.length; i += 1) {
-    const at = i / ratio;
-    const low = Math.floor(at);
-    const a = samples[low] ?? 0;
-    out[i] = a + ((samples[low + 1] ?? a) - a) * (at - low);
-  }
-  return out;
 }

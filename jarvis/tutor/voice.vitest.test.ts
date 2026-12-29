@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { headAndTail, speechRuns, tidied, withoutStress } from './voice';
+import { breaths, headAndTail, speechRuns, tidied, withoutStress } from './voice';
 
 describe('начало первой фразы', () => {
   it.each<[string, [string, string] | null]>([
@@ -13,6 +13,23 @@ describe('начало первой фразы', () => {
     ['Смотри, тут всё держится на порядке.', ['Смотри,', 'тут всё держится на порядке.']],
   ])('%s', (text, parts) => {
     expect(headAndTail(text)).toEqual(parts);
+  });
+});
+
+describe('длинная фраза на вдохах', () => {
+  it('куски не длиннее восьмидесяти знаков, слова на месте', () => {
+    const text = 'Сначала складываем частоты по порядку, пока не дойдём до половины всех данных: этот интервал и есть медианный, в нём лежит тот, кто стоит ровно посередине.';
+    const parts = breaths(text);
+    expect(parts.join(' ')).toBe(text);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(Math.max(...parts.map((p) => p.length))).toBeLessThanOrEqual(80);
+  });
+  it('короткая остаётся целой, хвостик в одно слово не отрывается', () => {
+    expect(breaths('Медиана — это тот, кто стоит посередине.')).toEqual(['Медиана — это тот, кто стоит посередине.']);
+    expect(breaths('Значит, половина класса получила меньше двадцати двух баллов, а половина больше, верно?')).toHaveLength(1);
+  });
+  it('число с запятой не режется', () => {
+    expect(breaths('Получилось 22,86 минуты, то есть чуть меньше двадцати трёх минут, и это уже похоже на правду, проверь.').some((p) => p.endsWith('22,'))).toBe(false);
   });
 });
 

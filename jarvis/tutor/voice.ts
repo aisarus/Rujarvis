@@ -216,6 +216,8 @@ export class LiveVoice implements TutorVoice {
     const file = this.keptFile(text, options);
     const ready = this.recall(file);
     if (ready) return ready;
+    const pieces = breaths(text);
+    if (pieces.length > 1) return joined(await Promise.all(pieces.map((p) => this.say(p, options)))) as Speech;
     this.warm();
     const { engine } = this;
     if (!engine) return this.other(text, options);
@@ -285,6 +287,49 @@ export class LiveVoice implements TutorVoice {
     this.o.fallback?.dispose();
     this.o.hebrew?.dispose();
   }
+}
+
+/** Куски разных голосов → один звук: у Piper и Supertonic разная частота. */
+export function joined(parts: readonly Speech[]): Speech | null {
+  if (parts.length <= 1) return parts[0] ?? null;
+  const sampleRate = Math.max(...parts.map((p) => p.sampleRate));
+  const gap = Math.round(sampleRate * 0.06);
+  const pieces = parts.map((p) => (p.sampleRate === sampleRate ? p.samples : stretched(p.samples, sampleRate / p.sampleRate)));
+  const out = new Float32Array(pieces.reduce((n, p) => n + p.length + gap, -gap));
+  let at = 0;
+  for (const piece of pieces) {
+    out.set(piece, at);
+    at += piece.length + gap;
+  }
+  return { samples: out, sampleRate };
+}
+
+function stretched(samples: Float32Array, ratio: number): Float32Array {
+  const out = new Float32Array(Math.floor(samples.length * ratio));
+  for (let i = 0; i < out.length; i += 1) {
+    const at = i / ratio;
+    const low = Math.floor(at);
+    const a = samples[low] ?? 0;
+    out[i] = a + ((samples[low + 1] ?? a) - a) * (at - low);
+  }
+  return out;
+}
+
+const BREATH = 80;
+
+/**
+ * Длинная фраза → куски по знакам, как на вдохах. Синтез не остановить на
+ * полуслове: под нагрузкой фраза в 140 знаков держала его шесть секунд, и
+ * столько же перебивший ждал ответа.
+ */
+export function breaths(text: string): string[] {
+  const out: string[] = [];
+  for (const piece of text.split(/(?<=[.!?…;:,])\s+|\s+(?=[—–]\s)/u)) {
+    const last = out.at(-1);
+    if (last !== undefined && (last.length + piece.length < BREATH || piece.length < 16)) out[out.length - 1] = `${last} ${piece}`;
+    else out.push(piece);
+  }
+  return out;
 }
 
 /** Кусок фразы на одном языке: у иврита, латиницы и кириллицы голоса разные. */
