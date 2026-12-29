@@ -46,6 +46,7 @@ await Promise.all([
     assetNames: 'fonts/[name]',
   }),
   esbuild.build({ ...common, entryPoints: ['scripts/qa/tutor-window-check.ts'], outfile: 'dist/qa/tutor-window-check.cjs' }),
+  esbuild.build({ ...common, entryPoints: ['scripts/tutor-room.ts'], outfile: 'dist/qa/tutor-room.cjs' }),
   esbuild.build({ ...common, entryPoints: ['jarvis/desktop/serve.ts'], outfile: 'dist/jarvis/desktop/mcp.cjs' }),
   // Приёмка: те же слои, тот же драйвер, но без микрофона (pnpm jarvis:qa).
   esbuild.build({ ...common, entryPoints: ['scripts/qa/acceptance.ts'], outfile: 'dist/qa/acceptance.cjs' }),

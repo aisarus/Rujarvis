@@ -116,3 +116,6 @@ scenario-runs/
 public/file-viewer/
 public/vendor/
 public/flyfish-viewer-*.json
+
+# Пробная папка урока (pnpm jarvis:lesson)
+.trial/
