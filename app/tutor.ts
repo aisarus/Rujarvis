@@ -390,7 +390,7 @@ class Desk {
       voice.dispose();
       return;
     }
-    const ears = listens && vadInstalled(vad);
+    const detector = listens && vadInstalled(vad) ? this.detector(vad) : null;
     const words = (): string => expected(this.room?.lesson, speech);
     const room = new Room({
       lesson: (emit) =>
@@ -409,7 +409,7 @@ class Desk {
       voice,
       voiceNumber: settings().tutorVoice,
       language: speech,
-      ...(ears ? { detector: createDetector(vad), transcribe: (samples: Float32Array, stale?: AbortSignal) => this.hear(samples, speech, lang, words, stale) } : {}),
+      ...(detector ? { detector, transcribe: (samples: Float32Array, stale?: AbortSignal) => this.hear(samples, speech, lang, words, stale) } : {}),
       send: (m) => this.send(m),
       snapshot: () => this.snapshot(),
       toJarvis: (text) => hearing?.control(text),
@@ -436,6 +436,16 @@ class Desk {
   /** Урок иврита слышит двумя моделями: спрашивает ученик и на своём языке. */
   private earsFor(language: SpeechLanguage): LessonHearing[] {
     return language === 'he' ? [this.hebrewEars, this.ownEars] : [this.ownEars];
+  }
+
+  /** Библиотека не для этой системы — урок идёт, отвечают текстом. */
+  private detector(dir: string): ReturnType<typeof createDetector> | null {
+    try {
+      return createDetector(dir);
+    } catch (error) {
+      this.log(`детектор речи не загрузился: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
   }
 
   private async canHear(language: SpeechLanguage): Promise<boolean> {

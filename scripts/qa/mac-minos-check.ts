@@ -6,7 +6,8 @@
  * запуска — чтение: каждая программа и библиотека для macOS хранит в заголовке
  * минимальную версию системы, и новее названной быть не должно.
  */
-import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
 import path from 'node:path';
 
 import { jarvisPaths } from '../../jarvis/setup/paths';
@@ -16,6 +17,15 @@ const FAT = 0xcafebabe;
 const LC_VERSION_MIN_MACOSX = 0x24;
 const LC_BUILD_VERSION = 0x32;
 const PLATFORM_MACOS = 1;
+
+/**
+ * Пометка новее, чем нужно на деле. Библиотеке macOS отказывает не за неё, а за
+ * нехватку системной функции, — у этих файлов функции сверены.
+ */
+const СВЕРЕНЫ: Record<string, string> = {
+  // sherpa-onnx.node 1.13.8 для Intel: зовёт то же, что сборка для arm64 с пометкой 14.0.
+  '73bd986df350a4dda71f081d898aa4bc6ef3f4e105c025b92a4e766360f07972': 'функции те же, что у сборки под 14.0',
+};
 
 /** Минимальная macOS одного среза: X.Y как число X*1000+Y; null — не для macOS или не сказано. */
 function минимум(fd: number, начало: number): number | null {
@@ -72,7 +82,12 @@ const найдено = [...файлы(корень)].flatMap((файл) => {
 });
 найдено.sort((a, b) => b.v - a.v);
 for (const { файл, v } of найдено.slice(0, 12)) console.log(`  macOS ${версия(v)}+  ${файл}`);
-const новее = найдено.filter((н) => н.v > предел);
+const новее = найдено.filter((н) => {
+  if (н.v <= предел) return false;
+  const почему = СВЕРЕНЫ[createHash('sha256').update(readFileSync(path.join(корень, н.файл))).digest('hex')];
+  if (почему) console.log(`  можно: ${н.файл} — ${почему}`);
+  return !почему;
+});
 console.log(`Всего программ и библиотек: ${найдено.length}, требуют macOS новее ${версия(предел)}: ${новее.length}`);
 if (найдено.length === 0) {
   console.log('нечем мерить: не нашёл ни одной');
