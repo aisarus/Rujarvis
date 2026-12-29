@@ -903,3 +903,27 @@ describe('конспект лекции голосом', () => {
     }
   });
 });
+
+describe('урок с репетитором', () => {
+  it.each([
+    ['Джарвис, позанимаемся статистикой', 'статистикой'],
+    ['давай позанимаемся по статистике', 'статистике'],
+    ['Позанимайся. Статистика.', 'статистика'],
+    ['познимаемся статистикой', 'статистикой'],
+    ['давай займёмся английским', 'английским'],
+    ['займемся ивритом', 'ивритом'],
+    ["Let's study statistics", 'statistics'],
+    ['Let’s practice English', 'english'],
+    ['let us study statistics', 'statistics'],
+  ])('%s', (phrase, subject) => {
+    expect(parseDirectCommand(phrase)).toEqual({ kind: 'tutor', subject });
+  });
+
+  it.each(['позанимаемся', 'открой урок', 'позови репетитора', 'start a lesson'])('без предмета: %s', (phrase) => {
+    expect(parseDirectCommand(phrase)).toEqual({ kind: 'tutor' });
+  });
+
+  it.each(['займёмся делом', "let's go", 'чем занимаешься'])('не урок: %s', (phrase) => {
+    expect(parseDirectCommand(phrase)?.kind).not.toBe('tutor');
+  });
+});

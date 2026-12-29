@@ -576,10 +576,11 @@ window.tutor.on((m) => {
     case 'hearing':
       hears = m.state === 'ready';
       deafWhy = m.why ?? '';
-      if (hears && !muted) mic.start();
+      if (hears && !muted && !finished) mic.start();
       else mic.stop();
       $('mic').setAttribute('aria-pressed', String(hears && !muted));
-      if (m.state === 'none' && m.why) showNotice(m.why, { stay: true, action: [T('Понятно', 'Got it'), () => undefined] });
+      if (hears && notice.dataset.kind === 'deaf') hideNotice();
+      if (m.state === 'none' && m.why) showNotice(m.why, { kind: 'deaf', stay: true, action: [T('Понятно', 'Got it'), () => undefined] });
       break;
     case 'snapshot':
       void board.look().catch(() => null).then((look) => send({ type: 'snapshot', id: m.id, look }));

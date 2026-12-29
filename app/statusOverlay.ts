@@ -255,7 +255,7 @@ export function buildOverlayHtml(look: Look = currentLook()): string {
     font: 500 12.5px var(--font-ui);
     color: var(--text); background: var(--surface-2);
     border: 1.5px solid var(--line); border-radius: var(--radius-btn);
-    padding: 4px 11px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+    padding: 4px 8px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
   }
   #bar button:hover, #row button:hover { border-color: var(--line-2); }
   #bar button.on, #row button.on { background: var(--bad); border-color: var(--bad); color: var(--surface); font-weight: 600; }

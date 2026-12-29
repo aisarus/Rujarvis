@@ -34,7 +34,7 @@ import { createDetector, installVad, vadInstalled } from '../jarvis/tutor/vad';
 import { installLiveVoice, liveVoiceInstalled, LiveVoice, withoutStress } from '../jarvis/tutor/voice';
 import { findGpuWhisper, gpuWhisperDir, installedLectureModel, lectureModelFor, startGpuWhisper, type GpuWhisperServer } from '../jarvis/voice/gpuWhisper';
 import { createGpuTranscriber, isWhisperServerReady, WHISPER_SERVER_PORT } from './gpuTranscriber';
-import { lectureState, onLectureState } from './lectureMode';
+import { lectureState, onLectureState, type LectureState } from './lectureMode';
 import { onStudyLesson, showStudy, studySources } from './study';
 import type { ChoiceView, FromPage, LessonView, ToPage } from './tutorContract';
 import { focusTutorWindow, openTutorWindow, sendToTutor, tutorPagePid } from './tutorWindow';
@@ -68,6 +68,9 @@ const PRECISE_SERVER_PORT = WHISPER_SERVER_PORT + 4;
 const PRECISE_TOO_SLOW_MS = 1_300;
 const PRECISE_PATIENCE_MS = 5_000;
 const RETURN_TURNS = 12;
+
+/** Пишется звук лекции. Дописывается конспект уже без микрофона, и урок в это время слышит. */
+const recording = (state = lectureState()): boolean => state === 'starting' || state === 'on';
 
 let setup: TutorSetup | null = null;
 let hearing: TutorHearing | null = null;
@@ -119,6 +122,8 @@ class Desk {
   private preciseAgain = false;
   private readonly ownEars: LessonHearing;
   private preciseSlow = 0;
+  private speech: SpeechLanguage | null = null;
+  private silent = false;
   private closed = false;
   private readonly stopWatchingLecture: () => void;
   private readonly calmDown = hurry(0);
@@ -130,7 +135,7 @@ class Desk {
   ) {
     this.lessons = new LessonStore(path.join(s.paths.data, 'tutor'));
     this.ownEars = new LessonHearing({ installRoot: this.earsRoot, log: (l) => this.log(l) });
-    this.stopWatchingLecture = onLectureState((state) => this.lecture(state !== 'off'));
+    this.stopWatchingLecture = onLectureState((state) => this.lecture(state));
     openTutorWindow({
       language: s.settings().language,
       hidden: s.hidden,
@@ -342,8 +347,9 @@ class Desk {
     }
 
     const vad = path.join(this.s.paths.home, 'models', 'vad');
-    const listens = lectureState() === 'off' && (await this.canHear(speech));
-    if (listens && speech === 'he') this.preciseServer ??= this.startPrecise();
+    const listens = await this.canHear(speech);
+    this.speech = speech;
+    if (listens) this.wantPrecise();
     if (listens && !vadInstalled(vad)) await installVad(vad).catch((error: unknown) => this.log(`детектор речи не скачался: ${error instanceof Error ? error.message : String(error)}`));
     if (generation !== this.generation || this.closed) {
       brain.dispose();
@@ -375,14 +381,16 @@ class Desk {
     });
     this.room = room;
     hearing?.onLesson(true);
-    this.send(ears ? { type: 'hearing', state: 'ready' } : { type: 'hearing', state: 'none', why: this.whyDeaf() });
-    if (lectureState() !== 'off') this.lecture(true);
+    this.silent = recording();
+    room.setQuiet(this.silent);
+    this.tellHearing();
     await room.lesson.start(greeting(start, speech));
   }
 
   private leaveRoom(): void {
     this.room?.close();
     this.room = null;
+    this.speech = null;
   }
 
   // ——— Слух ———
@@ -466,6 +474,11 @@ class Desk {
     }
   }
 
+  /** Пока видеокарта занята лекцией, вторая модель на неё не лезет. */
+  private wantPrecise(): void {
+    if (this.speech === 'he' && lectureState() === 'off') this.preciseServer ??= this.startPrecise();
+  }
+
   private dropPrecise(): void {
     this.preciseEndpoint = null;
     this.preciseSlow = 0;
@@ -523,15 +536,24 @@ class Desk {
   }
 
   private whyDeaf(): string {
-    if (lectureState() !== 'off') return tr('Идёт запись лекции, поэтому урок без звука: пиши на листе или текстом.', 'A lecture is being recorded, so this lesson is silent: write on the sheet or type.');
+    if (recording()) return tr('Идёт запись лекции, поэтому урок без звука: пиши на листе или текстом.', 'A lecture is being recorded, so this lesson is silent: write on the sheet or type.');
     return tr('Распознавание речи не установлено. Пиши на листе или текстом, репетитор всё прочтёт.', 'Speech recognition is not installed. Write on the sheet or type; the tutor will read it.');
   }
 
   /** Лекция пишет тот же микрофон и те же колонки: урок на это время немой и глухой. */
-  private lecture(on: boolean): void {
-    if (!this.room) return;
-    this.room.setQuiet(on);
-    this.send(on ? { type: 'hearing', state: 'none', why: this.whyDeaf() } : { type: 'hearing', state: this.room.hears ? 'ready' : 'none' });
+  private lecture(state: LectureState): void {
+    if (recording(state)) {
+      this.dropPrecise();
+      this.preciseServer = null;
+    } else this.wantPrecise();
+    if (!this.room || this.silent === recording(state)) return;
+    this.silent = !this.silent;
+    this.room.setQuiet(this.silent);
+    this.tellHearing();
+  }
+
+  private tellHearing(): void {
+    this.send(!this.silent && this.room?.hears ? { type: 'hearing', state: 'ready' } : { type: 'hearing', state: 'none', why: this.whyDeaf() });
   }
 
   private fetchVoice(): Promise<void> {

@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { assertFreeSpace, installArchive } from './modelArchive';
+import { assertFreeSpace, extractAside, installArchive } from './modelArchive';
 import { VOICES } from './tts';
 
 const КОРЕНЬ = 'test-model';
@@ -193,5 +193,24 @@ describe('место на диске — до загрузки', () => {
   it('настоящий диск отвечает числом', async () => {
     // Проверка на этой машине: временная папка лежит на диске, где есть хоть сколько-то места.
     await expect(assertFreeSpace(стенд(), 1)).resolves.toBeUndefined();
+  });
+});
+
+describe('распаковка в стороне', () => {
+  const АРХИВ = Buffer.from('QlpoOTFBWSZTWQbQoJwAAJ7/gMqQBABAA/eAAAgCAHYHnmAICCAAchKUAAAADR6agkkINTGkwTJiGmOv9VfliCQEZ0kIlb9Lqagsex4KRCGA/OW/AyvmBQGBGejwJMSmZjB0Hlbs426RFYQ4DwIkcDb9EqqDvidHnAMtbylsRED8XckU4UJAG0KCcA==', 'base64');
+
+  it('распаковывает в папку с русским именем', async () => {
+    const папка = стенд();
+    const архив = path.join(папка, 'архив.tar.bz2');
+    writeFileSync(архив, АРХИВ);
+    await extractAside(архив, path.join(папка, 'Модели Джарвиса'));
+    expect(readFileSync(path.join(папка, 'Модели Джарвиса', КОРЕНЬ, 'model.onnx'), 'utf8')).toBe('model bytes\n');
+  });
+
+  it('битый архив — отказ, а не полпапки', async () => {
+    const папка = стенд();
+    const архив = path.join(папка, 'архив.tar.bz2');
+    writeFileSync(архив, АРХИВ.subarray(0, АРХИВ.length - 40));
+    await expect(extractAside(архив, path.join(папка, 'куда'))).rejects.toThrow();
   });
 });

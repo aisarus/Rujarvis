@@ -7,8 +7,9 @@
  * полузаписанного.
  */
 
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { closeSync, createReadStream, createWriteStream, openSync } from 'node:fs';
 import { mkdir, rename, rm, stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -168,6 +169,26 @@ export async function extractTarBz2(archivePath: string, destinationDir: string)
   // конца `pipeline` — то есть до никогда. `Promise.all` вешает обработчик
   // сразу на оба и отдаёт первую же ошибку.
   await Promise.all([pipeline(createReadStream(archivePath), unbzip2Stream(), extract), extractDone]);
+}
+
+/**
+ * Распаковать системным `tar` — в своём процессе: разбор bzip2 внутри
+ * приложения на занятом компьютере тормозит его минуты две. Пути ему не
+ * передаются — кириллицу в них `tar.exe` портит. Не вышло — своим разбором.
+ */
+export async function extractAside(archivePath: string, destinationDir: string): Promise<void> {
+  await mkdir(destinationDir, { recursive: true });
+  // В Git для Windows есть свой tar, и bzip2 без соседних программ он не знает.
+  const tarPath = process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+  const input = openSync(archivePath, 'r');
+  const code = await new Promise<number | null>((resolve) => {
+    const child = spawn(tarPath, ['-xjf', '-'], { cwd: destinationDir, stdio: [input, 'ignore', 'ignore'], windowsHide: true });
+    child.on('error', () => resolve(null));
+    child.on('exit', resolve);
+  }).finally(() => closeSync(input));
+  if (code === 0) return;
+  await rm(destinationDir, { recursive: true, force: true });
+  await extractTarBz2(archivePath, destinationDir);
 }
 
 /**
@@ -455,7 +476,8 @@ export async function installArchive(options: ArchiveInstall): Promise<string> {
     // переименование на одной файловой системе либо случилось, либо нет.
     await rm(перевалка, { recursive: true, force: true });
     try {
-      await (options.extractImpl ?? extractTarBz2)(archivePath, перевалка);
+      // Чужой программе — только сверенный архив.
+      await (options.extractImpl ?? (options.sha256 ? extractAside : extractTarBz2))(archivePath, перевалка);
     } catch (беда) {
       // Не распаковался — значит, испорчен. Такой докачивать нельзя: следующая
       // попытка приклеила бы новое к порче. Только с нуля.

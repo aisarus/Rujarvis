@@ -498,7 +498,7 @@ export class Board {
         b.append(tag('span', 'option-no', String(i + 1)));
         const words = tag('span', 'option-text');
         words.append(tag('span', '', o.text));
-        if (o.translation) {
+        if (o.translation && o.translation !== o.text) {
           words.append(tag('small', '', o.translation));
         }
         b.append(words);
