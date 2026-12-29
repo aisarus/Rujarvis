@@ -109,7 +109,7 @@ export class ClaudeBrain implements TutorBrain {
     const args = [
       '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       ...(this.model ? ['--model', this.model] : []),
-      // Новые модели размышляют и при нулевом MAX_THINKING_TOKENS: 3–6 с молчания против 1–2 с на низком усилии.
+      // Новые модели размышляют и с выключенным размышлением: 3–6 с молчания против 1–2 с на низком усилии.
       '--effort', 'low',
       '--tools', '', '--strict-mcp-config', '--setting-sources', '',
       '--system-prompt-file', prompt,
@@ -119,7 +119,7 @@ export class ClaudeBrain implements TutorBrain {
     const child = (this.o.spawnProcess ?? spawn)(launch.command, launch.args, {
       cwd: this.o.cwd,
       // Задачи с эталоном считает программа — размышлять модели незачем.
-      env: { ...(this.o.env ?? agentEnv()), MAX_THINKING_TOKENS: '0' },
+      env: { ...(this.o.env ?? agentEnv()), MAX_THINKING_TOKENS: '0', CLAUDE_CODE_DISABLE_THINKING: '1' },
       shell: launch.shell,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,

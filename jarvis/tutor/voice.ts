@@ -145,8 +145,8 @@ port.on((m) => {
 });
 `;
 
-/** Дольше — в журнал: видно, очередь держала или сам синтез. */
-const LONG_MS = 4000;
+/** Начало ответа дольше этого — в журнал: видно, очередь держала или сам синтез. */
+const LONG_MS = 3000;
 
 /** Синтез медленнее этой доли длительности речи — компьютер не тянет. */
 const TOO_SLOW = 0.95;
@@ -167,7 +167,7 @@ export class LiveVoice implements TutorVoice {
   private falls = 0;
   private rough = false;
   private readonly kept = new Map<string, Speech>();
-  private readonly waiting = new Map<number, { resolve(s: Speech): void; reject(e: Error): void; long: boolean; since: number }>();
+  private readonly waiting = new Map<number, { resolve(s: Speech): void; reject(e: Error): void; long: boolean; first: boolean; since: number }>();
 
   constructor(private readonly o: LiveVoiceOptions) {}
 
@@ -191,7 +191,7 @@ export class LiveVoice implements TutorVoice {
         return;
       }
       const took = Date.now() - waiter.since;
-      if (took > LONG_MS) this.o.log?.(`фраза ждала голоса ${(took / 1000).toFixed(1)} с, из них синтез ${((m.ms ?? 0) / 1000).toFixed(1)}`);
+      if (waiter.first && took > LONG_MS) this.o.log?.(`фраза ждала голоса ${(took / 1000).toFixed(1)} с, из них синтез ${((m.ms ?? 0) / 1000).toFixed(1)}`);
       if (waiter.long) this.judge((m.ms ?? 0) / 1000 / (m.samples.length / m.sampleRate));
       waiter.resolve(tidied({ samples: m.samples, sampleRate: m.sampleRate }));
     });
@@ -229,7 +229,7 @@ export class LiveVoice implements TutorVoice {
     const id = (this.next += 1);
     try {
       const speech = await new Promise<Speech>((resolve, reject) => {
-        this.waiting.set(id, { resolve, reject, long: text.length > 30, since: Date.now() });
+        this.waiting.set(id, { resolve, reject, long: text.length > 30, first: options.hurry === true, since: Date.now() });
         engine.post({ id, text, sid: (options.voice ?? 0) % LIVE_VOICE.speakers, speed: 1.05 * (options.speed ?? 1), steps: options.hurry || this.rough ? STEPS.quick : STEPS.fine, lang: options.language });
       });
       if (options.keep) this.remember(file, speech);
