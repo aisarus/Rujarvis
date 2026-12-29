@@ -427,7 +427,7 @@ export class Room {
 
   private async phrase(text: string, interrupted: boolean, waitedMs: number): Promise<void> {
     if (this.closed) return;
-    const command = roomCommand(text);
+    const command = roomCommand(text, interrupted);
     // «Дальше» без паузы — это ученик торопит репетитора, а не снимает паузу.
     if (command === 'resume' ? this.paused : command) {
       this.d.send({ type: 'heard', text, command: true });

@@ -19,10 +19,12 @@ const PHRASES: Array<[RoomCommand, RegExp]> = [
 
 /** «Стоп» поверх голоса из колонок доходит как «Стобу», «Стопл», «Сто был». */
 const MISHEARD_STOP = /^сто(?:[пб]\p{L}{0,2}| был)[.!]?$/iu;
+/** Ещё и «Стогу», «Стодру», «Сток»: такое слово одно и поверх репетитора — «стоп», а в свой ход может быть ответом. */
+const CUT_IN_STOP = /^сто[гкдт]\p{L}{0,3}[.!]?$/iu;
 
-export function roomCommand(said: string): RoomCommand | null {
+export function roomCommand(said: string, overTutor = false): RoomCommand | null {
   const control = matchVoiceControl(said)?.control;
-  if (control === 'stop' || control === 'cancel' || control === 'mute' || MISHEARD_STOP.test(said.trim())) return 'stop';
+  if (control === 'stop' || control === 'cancel' || control === 'mute' || MISHEARD_STOP.test(said.trim()) || (overTutor && CUT_IN_STOP.test(said.trim()))) return 'stop';
   if (control === 'pause') return 'pause';
   if (control === 'resume') return 'resume';
   const text = said.trim().replace(/[.!?…]+$/u, '').replace(/^(?:джарвис|jarvis|пожалуйста|слушай|а|ну|так|please)[\s,]+/iu, '').replace(/[\s,]+(?:пожалуйста|please)$/iu, '');

@@ -172,7 +172,7 @@ export class Ears {
   private async word(): Promise<void> {
     const audio = joined(this.pre.slice(-Math.floor(WORD_MS / FRAME_MS)).map((p) => p.samples));
     const text = heardText(await this.d.transcribe(audio).catch(() => ''));
-    if (!this.open && roomCommand(text) !== null) this.d.onPhrase(text, { interrupted: true, samples: audio.length, waitedMs: WORD_TAIL_FRAMES * FRAME_MS });
+    if (!this.open && roomCommand(text, true) !== null) this.d.onPhrase(text, { interrupted: true, samples: audio.length, waitedMs: WORD_TAIL_FRAMES * FRAME_MS });
   }
 
   /** Сколько миллисекунд назад поверх колонок заговорил кто-то ещё. */

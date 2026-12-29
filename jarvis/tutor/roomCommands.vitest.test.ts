@@ -10,3 +10,12 @@ it.each([
 ])('%s → %s', (said, command) => {
   expect(roomCommand(said as string)).toBe(command);
 });
+
+it.each(['Стогу.', 'Стогру', 'Стоду', 'Сток.', 'Стог'])('«%s» поверх репетитора — «стоп», в свой ход — слово', (said) => {
+  expect(roomCommand(said, true)).toBe('stop');
+  expect(roomCommand(said)).toBeNull();
+});
+
+it.each(['Сто', 'Стол', 'Столбик', 'Стоит', 'Сто десять', 'Стоимость'])('«%s» и поверх репетитора — ответ, а не «стоп»', (said) => {
+  expect(roomCommand(said, true)).toBeNull();
+});
