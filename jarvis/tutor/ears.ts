@@ -34,7 +34,8 @@ const ECHO_TAIL_MS = 260;
 const GOES_ON_MS = 160;
 
 export interface EarsDeps {
-  transcribe(samples: Float32Array): Promise<string>;
+  /** `stale` — человек заговорил дальше, ответ уже не нужен. */
+  transcribe(samples: Float32Array, stale?: AbortSignal): Promise<string>;
   /** Модель конца реплики: вероятность, что человек договорил; нечем — null. */
   turnEnd?(samples: Float32Array): Promise<number | null>;
   /** Говорит ли сейчас репетитор и ждёт ли он ответа на последней своей фразе. */
@@ -88,7 +89,7 @@ export class Ears {
   private hushedFor = 0;
   /** Сколько речи слышно уже в тишине, когда репетитор придержан. */
   private wentOn = 0;
-  private peek: { version: number; text: string | null; end: number | null; voicedAt: number } | null = null;
+  private peek: { version: number; text: string | null; end: number | null; voicedAt: number; stale: AbortController } | null = null;
   private version = 0;
 
   constructor(private readonly d: EarsDeps) {}
@@ -127,7 +128,7 @@ export class Ears {
       this.voiced += FRAME_MS;
       this.silence = 0;
       // Заговорил снова — заранее распознанное устарело.
-      if (this.peek && this.voiced - this.peek.voicedAt > FRAME_MS * 2) this.peek = null;
+      if (this.peek && this.voiced - this.peek.voicedAt > FRAME_MS * 2) this.forget();
       if (this.phrase.length * FRAME_MS >= MAX_PHRASE_MS) this.finish('длинная фраза');
       return;
     }
@@ -135,6 +136,12 @@ export class Ears {
     if (this.silence >= PEEK_MS && !this.peek) this.look();
     if (this.peek?.text && !this.hushed && this.d.penBusy?.()) return;
     if (this.peek && this.peek.text !== null && this.silence >= this.patience(this.peek.text, this.peek.end)) this.finish();
+  }
+
+  /** Брошенное распознавание освобождает очередь: иначе следующее ждёт его до двух секунд. */
+  private forget(): void {
+    if (this.peek?.text === null) this.peek.stale.abort();
+    this.peek = null;
   }
 
   /** Сколько тишины ждать после такой фразы. */
@@ -152,11 +159,11 @@ export class Ears {
 
   private look(): void {
     const version = ++this.version;
-    const peek = { version, text: null as string | null, end: null as number | null, voicedAt: this.voiced };
+    const peek = { version, text: null as string | null, end: null as number | null, voicedAt: this.voiced, stale: new AbortController() };
     this.peek = peek;
     const audio = this.sound();
     const end = this.d.turnEnd ? this.d.turnEnd(audio).catch(() => null) : Promise.resolve(null);
-    void Promise.all([this.d.transcribe(audio), end])
+    void Promise.all([this.d.transcribe(audio, peek.stale.signal), end])
       .then(([text, probability]) => {
         if (this.peek !== peek) return;
         peek.text = heardText(text);
@@ -165,8 +172,9 @@ export class Ears {
         if (this.hushed && this.isNothing(peek.text)) this.finish();
       })
       .catch((error: unknown) => {
+        if (this.peek !== peek) return;
         this.d.log?.(`не расслышал: ${error instanceof Error ? error.message : String(error)}`);
-        if (this.peek === peek) peek.text = '';
+        peek.text = '';
       });
   }
 
@@ -219,6 +227,6 @@ export class Ears {
     this.silence = 0;
     this.phrase = [];
     this.pre = [];
-    this.peek = null;
+    this.forget();
   }
 }

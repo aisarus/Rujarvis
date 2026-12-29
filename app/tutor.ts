@@ -364,7 +364,7 @@ class Desk {
         ),
       voice,
       language: speech,
-      ...(ears ? { detector: createDetector(vad), transcribe: (samples: Float32Array) => (plan.mode === 'language' ? this.transcribeLesson(samples, speech, lang, words) : this.transcribe(samples, speech, words)) } : {}),
+      ...(ears ? { detector: createDetector(vad), transcribe: (samples: Float32Array, stale?: AbortSignal) => (plan.mode === 'language' ? this.transcribeLesson(samples, speech, lang, words, stale) : this.transcribe(samples, speech, words, stale)) } : {}),
       send: (m) => this.send(m),
       snapshot: () => this.snapshot(),
       log: (l) => this.log(l),
@@ -410,11 +410,11 @@ class Desk {
     }
   }
 
-  private async transcribe(samples: Float32Array, language: SpeechLanguage, words: () => string): Promise<string> {
-    const precise = await this.precisely(async (endpoint) => (await createGpuTranscriber({ endpoint, language, prompt: words, timeoutMs: PRECISE_PATIENCE_MS }).transcribe(samples, EAR_RATE)).text, language);
+  private async transcribe(samples: Float32Array, language: SpeechLanguage, words: () => string, signal?: AbortSignal): Promise<string> {
+    const precise = await this.precisely(async (endpoint) => (await createGpuTranscriber({ endpoint, language, prompt: words, timeoutMs: PRECISE_PATIENCE_MS, signal }).transcribe(samples, EAR_RATE)).text, language, signal);
     if (precise !== null) return precise;
     const endpoint = hearing?.endpoint() ?? (await this.ownServer)?.endpoint ?? null;
-    if (endpoint) return (await createGpuTranscriber({ endpoint, language, prompt: words }).transcribe(samples, EAR_RATE)).text;
+    if (endpoint) return (await createGpuTranscriber({ endpoint, language, prompt: words, signal }).transcribe(samples, EAR_RATE)).text;
     if (hearing) return hearing.transcribe(samples, EAR_RATE);
     throw new Error('слушать нечем');
   }
@@ -478,7 +478,7 @@ class Desk {
   }
 
   /** Спросить точную модель. Упала — поднять ещё раз, а эту фразу отдать обычной. */
-  private async precisely<T>(ask: (endpoint: string) => Promise<T>, language: SpeechLanguage): Promise<T | null> {
+  private async precisely<T>(ask: (endpoint: string) => Promise<T>, language: SpeechLanguage, signal?: AbortSignal): Promise<T | null> {
     const endpoint = this.preciseEndpoint;
     if (!endpoint) return null;
     const from = Date.now();
@@ -491,6 +491,7 @@ class Desk {
       }
       return heard;
     } catch (error) {
+      if (signal?.aborted) throw error;
       this.log(`точный слух отказал: ${error instanceof Error ? error.message : String(error)}`);
       if (this.preciseEndpoint === endpoint) {
         this.dropPrecise();
@@ -503,11 +504,11 @@ class Desk {
     }
   }
 
-  private async transcribeLesson(samples: Float32Array, target: SpeechLanguage, native: SpeechLanguage, words: () => string): Promise<string> {
+  private async transcribeLesson(samples: Float32Array, target: SpeechLanguage, native: SpeechLanguage, words: () => string, signal?: AbortSignal): Promise<string> {
     const usual = hearing?.endpoint() ?? (await this.ownServer)?.endpoint ?? null;
-    if (!usual) return this.transcribe(samples, target, words);
-    const hear = (at: string, language: string) => createGpuTranscriber({ endpoint: at, language, withConfidence: true, ...(language === target ? { prompt: words } : {}) }).transcribe(samples, EAR_RATE);
-    return hearBilingual({ native, target, general: (language) => hear(usual, language), ...(target === 'he' ? { special: () => this.precisely((at) => hear(at, 'he'), 'he') } : {}) });
+    if (!usual) return this.transcribe(samples, target, words, signal);
+    const hear = (at: string, language: string) => createGpuTranscriber({ endpoint: at, language, withConfidence: true, signal, ...(language === target ? { prompt: words } : {}) }).transcribe(samples, EAR_RATE);
+    return hearBilingual({ native, target, general: (language) => hear(usual, language), ...(target === 'he' ? { special: () => this.precisely((at) => hear(at, 'he'), 'he', signal) } : {}) });
   }
 
   private whyDeaf(): string {

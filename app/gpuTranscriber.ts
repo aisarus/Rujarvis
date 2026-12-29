@@ -30,6 +30,8 @@ export interface GpuTranscriberOptions {
   withConfidence?: boolean;
   /** Слова, которых ждём: с ними короткое «повтори» не превращается в «вторее». */
   prompt?(): string;
+  /** Ответ больше не нужен: сервер whisper.cpp бросает работу, когда соединение закрыто. */
+  signal?: AbortSignal;
   /** Used when the local server is not answering, so speech is never lost. */
   fallback?: Transcriber;
 }
@@ -139,7 +141,7 @@ export function createGpuTranscriber(options: GpuTranscriberOptions = {}): Confi
         const response = await fetch(`${endpoint}/inference`, {
           method: 'POST',
           body: form,
-          signal: controller.signal,
+          signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
 

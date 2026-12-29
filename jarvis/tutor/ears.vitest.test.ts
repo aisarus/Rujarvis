@@ -46,6 +46,30 @@ describe('когда ученик договорил', () => {
     await r.run(false, 700);
     expect(r.log).toEqual(['Ну я сложил и поделил на три. @608']);
   });
+  it('заговорил дальше — ненужное распознавание брошено, нужное — нет', async () => {
+    const stale: AbortSignal[] = [];
+    const log: string[] = [];
+    const ears = new Ears({
+      transcribe: (_s, signal) => {
+        stale.push(signal as AbortSignal);
+        return stale.length === 1 ? new Promise((_r, reject) => signal?.addEventListener('abort', () => reject(new Error('брошено')))) : Promise.resolve('Получилось пять.');
+      },
+      tutor: () => ({ speaking: false, asking: true }), isEcho: () => false, onListening: () => undefined, onHush: () => undefined, onFalseAlarm: () => undefined,
+      onPhrase: (t) => log.push(t), log: (l) => log.push(l),
+    });
+    const run = async (speech: boolean, frames: number): Promise<void> => {
+      for (let i = 0; i < frames; i += 1) {
+        ears.frame(FRAME, speech);
+        await tick();
+      }
+    };
+    await run(true, 20);
+    await run(false, 10);
+    await run(true, 20);
+    await run(false, 25);
+    expect(stale.map((s) => s.aborted)).toEqual([true, false]);
+    expect(log).toEqual(['Получилось пять.']);
+  });
   it('модель конца реплики торопит и придерживает', async () => {
     const quick = room(['наверное пять'], undefined, async () => 0.95);
     await quick.run(true, 600);

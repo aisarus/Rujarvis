@@ -38,7 +38,7 @@ export interface RoomDeps {
   voice: TutorVoice | null;
   language: SpeechLanguage;
   /** 16 кГц → текст. */
-  transcribe?(samples: Float32Array): Promise<string>;
+  transcribe?(samples: Float32Array, stale?: AbortSignal): Promise<string>;
   turnEnd?(samples: Float32Array): Promise<number | null>;
   detector?: SpeechDetector;
   send(message: RoomMessage): void;
