@@ -19,6 +19,8 @@ export type RoomMessage =
   | RoomEvent
   | { type: 'audio'; turn: number; n: number; samples: Float32Array; sampleRate: number }
   | { type: 'silent'; turn: number; n: number }
+  /** «Так…», пока модель думает: звучит в ленте, но не часть разговора. */
+  | { type: 'murmur'; turn: number; n: number; text: string; samples: Float32Array; sampleRate: number }
   /** Придержать голос, вернуть его, оборвать совсем. */
   | { type: 'hush' }
   | { type: 'unhush' }
@@ -43,6 +45,16 @@ export interface RoomDeps {
 }
 
 const PACES = [0.75, 0.87, 1, 1.12, 1.25];
+/** Модель молчит столько после фразы ученика — репетитор подаёт голос, чтобы не висела тишина. */
+const MURMUR_MS = 1_900;
+/** Ни одно не должно звучать как «верно» или «неверно»: ответ ещё не готов. */
+const MURMURS: Record<SpeechLanguage, readonly string[]> = {
+  ru: ['Так…', 'Сейчас…', 'Так, смотри…', 'Секунду…'],
+  en: ['So…', 'Let me see…', 'One second…'],
+  he: ['רגע…', 'אז ככה…'],
+};
+/** Место в ленте перед первой строкой хода. */
+const MURMUR_N = -1;
 /** Перо отпущено, но рука ещё над доской. */
 const PEN_REST_MS = 1_200;
 
@@ -64,11 +76,15 @@ export class Room {
   /** Идёт запись лекции: ни слушать, ни звучать нельзя. */
   private quiet = false;
   private saidAt: number | null = null;
+  /** Ход, на который он отвечал: хвост того хода — ещё не ответ. */
+  private saidIn = 0;
   /** Из чего сложилась задержка ответа: без этого «медленно» не починить. */
   private stages: string[] = [];
   private lastTurn: Array<{ n: number; text: string }> = [];
   private turn = 0;
   private closed = false;
+  private readonly murmurs: Array<{ text: string; speech: Speech }> = [];
+  private murmurTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly d: RoomDeps) {
     this.lesson = d.lesson((event) => this.event(event));
@@ -94,6 +110,13 @@ export class Room {
     return this.d.now?.() ?? Date.now();
   }
 
+  /** Ученик закончил и ждёт: отсюда считается задержка ответа. */
+  private waits(already = 0): void {
+    this.saidAt = this.now() - already;
+    this.saidIn = this.turn;
+    this.stages = [];
+  }
+
   private stage(name: string): void {
     if (this.saidAt !== null) this.stages.push(`${name} ${((this.now() - this.saidAt) / 1000).toFixed(1)}`);
   }
@@ -108,6 +131,7 @@ export class Room {
     }
     if (event.type !== 'say') {
       this.d.send(event);
+      if (event.type === 'end-of-turn') void this.learnMurmurs();
       return;
     }
     if (event.turn !== this.turn) {
@@ -118,6 +142,29 @@ export class Room {
     if (this.lastTurn.length === 1) this.stage('написано');
     this.d.send({ ...event, text: withoutStress(event.text) });
     void this.speak(event.turn, event.n, event.text);
+  }
+
+  /** Озвучить «Так…» заранее, пока говорит ученик: в нужный миг синтез сам занял бы секунду. */
+  private async learnMurmurs(): Promise<void> {
+    const text = MURMURS[this.d.language][this.murmurs.length];
+    const { voice } = this.d;
+    if (!text || !voice || this.quiet) return;
+    try {
+      this.murmurs.push({ text, speech: await voice.say(text, { language: this.d.language, voice: this.voiceNumber }) });
+    } catch {
+      // Перебили — выучит после следующего хода.
+    }
+  }
+
+  private murmur(): void {
+    if (this.murmurTimer) clearTimeout(this.murmurTimer);
+    const before = this.turn;
+    this.murmurTimer = setTimeout(() => {
+      const at = Math.floor(this.now() / 1000) % Math.max(1, this.murmurs.length);
+      const pick = this.murmurs[at];
+      if (!pick || this.closed || this.quiet || this.paused || this.turn !== before + 1 || this.lastTurn.length > 0) return;
+      this.d.send({ type: 'murmur', turn: this.turn, n: MURMUR_N, text: pick.text, ...pick.speech });
+    }, Math.max(0, MURMUR_MS - (this.saidAt === null ? 0 : this.now() - this.saidAt)));
   }
 
   private async speak(turn: number, n: number, text: string): Promise<void> {
@@ -131,7 +178,12 @@ export class Room {
       const runs = speechRuns(text, this.d.language);
       const parts: Speech[] = [];
       for (const run of runs) {
-        parts.push(await voice.say(run.text, { language: run.language, speed: PACES[this.pace], hurry: this.lastTurn[0]?.n === n, voice: this.voiceNumber }));
+        try {
+          parts.push(await voice.say(run.text, { language: run.language, speed: PACES[this.pace], hurry: this.lastTurn[0]?.n === n, voice: this.voiceNumber }));
+        } catch (error) {
+          // Термин на иврите сказать нечем — фраза вокруг него всё равно звучит.
+          if (run.language !== 'he' || runs.length === 1 || turn !== this.turn) throw error;
+        }
       }
       if (this.closed || turn !== this.turn) return;
       if (this.lastTurn[0]?.n === n) this.stage('озвучено');
@@ -178,6 +230,10 @@ export class Room {
 
   /** Страница дошла до строки ленты. */
   played(turn: number, n: number, kind: 'say' | 'draw', y?: number): void {
+    if (n === MURMUR_N) {
+      for (const m of this.murmurs) this.echo.spoke(m.text);
+      return;
+    }
     this.lesson.played(turn, n, y);
     if (kind !== 'say') return;
     const line = this.lastTurn.find((l) => l.n === n);
@@ -185,7 +241,7 @@ export class Room {
       this.echo.spoke(withoutStress(line.text));
       this.asking = this.lastTurn.at(-1) === line && /[?？]\s*$/u.test(line.text);
     }
-    if (this.saidAt !== null) {
+    if (this.saidAt !== null && turn !== this.saidIn) {
       const delay = this.now() - this.saidAt;
       this.delays.push(delay);
       this.saidAt = null;
@@ -215,20 +271,20 @@ export class Room {
   /** Набранное на клавиатуре. */
   async typed(text: string): Promise<void> {
     if (!text.trim()) return;
-    this.saidAt = this.now();
+    this.waits();
     await this.student({ text, typed: true });
   }
 
   /** «Проверь»: показать доску без слов. */
   async show(): Promise<void> {
-    this.saidAt = this.now();
+    this.waits();
     this.inkDirty = true;
     await this.student({ text: '' });
   }
 
   choose(taskId: string, index: number): void {
     this.cut();
-    this.saidAt = this.now();
+    this.waits();
     void this.lesson.choose(taskId, index);
   }
 
@@ -255,12 +311,12 @@ export class Room {
         return;
       case 'hint':
         this.cut();
-        this.saidAt = this.now();
+        this.waits();
         await this.lesson.hint();
         return;
       case 'confused':
         this.cut();
-        this.saidAt = this.now();
+        this.waits();
         await this.lesson.confused();
         return;
       case 'end':
@@ -312,8 +368,7 @@ export class Room {
       if (!matchVoiceControl(text)) return;
     }
     if (interrupted) this.d.log?.('ученик перебил');
-    this.saidAt = this.now() - waitedMs;
-    this.stages = [];
+    this.waits(waitedMs);
     this.stage('расслышано');
     this.d.send({ type: 'heard', text });
     await this.student({ text });
@@ -328,11 +383,13 @@ export class Room {
       board = (await this.d.snapshot().catch(() => null)) ?? undefined;
     }
     if (!turn.text.trim() && !board) return;
+    this.murmur();
     await this.lesson.student({ ...turn, board });
   }
 
   close(): void {
     this.closed = true;
+    if (this.murmurTimer) clearTimeout(this.murmurTimer);
     this.ears?.reset();
     this.lesson.close();
     this.d.voice?.dispose();

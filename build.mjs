@@ -22,7 +22,7 @@ const common = {
   logOverride: { 'empty-import-meta': 'silent' },
   // Нативное и тяжёлое не упаковывается: sherpa-onnx грузит WASM рядом с
   // собой, playwright тянет браузеры, electron даёт сама среда.
-  external: ['electron', 'sherpa-onnx', 'sherpa-onnx-node', 'playwright', 'playwright-core'],
+  external: ['electron', 'sherpa-onnx', 'sherpa-onnx-node', 'onnxruntime-web', 'playwright', 'playwright-core'],
 };
 
 await Promise.all([

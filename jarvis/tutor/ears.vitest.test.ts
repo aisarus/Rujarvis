@@ -89,7 +89,7 @@ describe('поверх репетитора', () => {
     const r = room(['Стоп'], speaking);
     await r.run(true, 400);
     await r.run(false, 400);
-    expect(r.log.at(-1)).toBe('Стоп (перебил) @352');
+    expect(r.log.at(-1)).toBe('Стоп (перебил) @288');
   });
 });
 

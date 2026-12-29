@@ -93,6 +93,8 @@ export function cleanWhisperText(text: string): string {
 export interface ConfidentResult {
   text: string;
   confidence?: number;
+  /** Вероятности языков («ru» → 0.97), когда язык определял сервер. */
+  languages?: Record<string, number>;
 }
 
 /** Средняя уверенность по сегментам ответа `verbose_json`, взвешенная их длительностью. */
@@ -141,7 +143,7 @@ export function createGpuTranscriber(options: GpuTranscriberOptions = {}): Confi
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-        const payload = (await response.json()) as { text?: unknown; segments?: unknown };
+        const payload = (await response.json()) as { text?: unknown; segments?: unknown; language_probabilities?: Record<string, number> };
         // Пустая строка — это тишина. Отсутствие поля — это сломанный ответ.
         //
         // Раньше одно выдавалось за другое: `?? ''` превращал `{"error": ...}`
@@ -151,7 +153,7 @@ export function createGpuTranscriber(options: GpuTranscriberOptions = {}): Confi
           throw new Error(`ответ без text: ${JSON.stringify(payload).slice(0, 200)}`);
         }
         return options.withConfidence
-          ? { text: cleanWhisperText(payload.text), confidence: segmentConfidence(payload.segments) }
+          ? { text: cleanWhisperText(payload.text), confidence: segmentConfidence(payload.segments), ...(payload.language_probabilities ? { languages: payload.language_probabilities } : {}) }
           : { text: cleanWhisperText(payload.text) };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

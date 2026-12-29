@@ -14,10 +14,13 @@ export type TapeEntry = Extract<ToPage, { type: 'say' | 'draw' | 'page' | 'spot'
 export interface TapeEvents {
   /** Нарисовать; `done` — когда перо освободится. */
   draw(entry: Exclude<TapeEntry, { type: 'say' }>): { y?: number; done: Promise<void> };
-  caption(text: string, ms: number): void;
+  /** `aside` — «Так…» в раздумье: показать, но в разговор не записывать. */
+  caption(text: string, ms: number, aside: boolean): void;
   play(clip: Clip): Promise<void>;
   played(turn: number, n: number, kind: 'say' | 'draw', y?: number): void;
   speaking(on: boolean): void;
+  /** Всё, что было в ходе, прозвучало и нарисовано: слово ученику. */
+  over(): void;
 }
 
 const key = (turn: number, n: number): string => `${turn}:${n}`;
@@ -53,7 +56,12 @@ export class Tape {
   /** Репетитор дописал ход: после последней строки ход у ученика. */
   end(): void {
     this.ended = true;
-    if (!this.busy) this.speaking(false);
+    if (!this.busy) this.finish();
+  }
+
+  private finish(): void {
+    this.speaking(false);
+    this.events.over();
   }
 
   setHushed(on: boolean): void {
@@ -96,7 +104,7 @@ export class Tape {
     if (!alive()) return;
     this.busy = false;
     // Хвост ещё пишется: короткая пауза между фразами — не конец хода.
-    if (this.ended) this.speaking(false);
+    if (this.ended) this.finish();
     else this.quietTimer = setTimeout(() => this.speaking(false), 900);
   }
 
@@ -109,7 +117,7 @@ export class Tape {
     this.speaking(true);
     this.events.played(entry.turn, entry.n, 'say');
     const ms = clip ? (clip.samples.length / clip.sampleRate) * 1000 : Math.max(1_100, entry.text.length * 58);
-    this.events.caption(entry.text, ms);
+    this.events.caption(entry.text, ms, entry.n < 0);
     if (clip) await this.events.play(clip);
     else for (let left = ms; left > 0 && alive(); left -= this.hushed ? 0 : 60) await this.wait(60);
   }

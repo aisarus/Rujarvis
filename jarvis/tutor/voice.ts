@@ -69,6 +69,40 @@ export interface TutorVoice {
   dispose(): void;
 }
 
+const EDGE_START_S = 0.03;
+const EDGE_END_S = 0.2;
+const LOUDNESS = 0.085;
+const PEAK = 0.95;
+
+/**
+ * Фраза без пустых краёв и ровной громкости. Supertonic оставляет по трети
+ * секунды тишины с обеих сторон, а громкость у него пляшет в три раза от
+ * фразы к фразе: в уроке это лишнее ожидание и крик посреди разговора.
+ */
+export function tidied({ samples, sampleRate }: Speech): Speech {
+  const frame = Math.max(1, Math.round(sampleRate * 0.02));
+  const power: number[] = [];
+  for (let at = 0; at < samples.length; at += frame) {
+    const end = Math.min(samples.length, at + frame);
+    let sum = 0;
+    for (let i = at; i < end; i += 1) sum += (samples[i] as number) ** 2;
+    power.push(Math.sqrt(sum / (end - at)));
+  }
+  const top = power.reduce((a, b) => Math.max(a, b), 0);
+  if (top < 1e-4) return { samples, sampleRate };
+  const heard = (p: number): boolean => p > top * 0.05;
+  const from = Math.max(0, power.findIndex(heard) * frame - Math.round(EDGE_START_S * sampleRate));
+  const to = Math.min(samples.length, (power.findLastIndex(heard) + 1) * frame + Math.round(EDGE_END_S * sampleRate));
+  const voiced = power.filter((p) => p > top * 0.15);
+  const loudness = Math.sqrt(voiced.reduce((a, p) => a + p * p, 0) / voiced.length);
+  const out = samples.slice(from, to);
+  let peak = 0;
+  for (const v of out) peak = Math.max(peak, Math.abs(v));
+  const gain = Math.min(LOUDNESS / loudness, PEAK / peak);
+  for (let i = 0; i < out.length; i += 1) out[i] = (out[i] as number) * gain;
+  return { samples: out, sampleRate };
+}
+
 /** Кодом-строкой: переживает сборку в один файл, как поток синтеза в `voice/tts.ts`. */
 const WORKER = `
 const { parentPort, workerData: d } = require('node:worker_threads');
@@ -110,6 +144,7 @@ export interface LiveVoiceOptions {
   installRoot: string;
   /** Чем говорить, если живой голос не поспевает или сломался. */
   fallback?: TutorVoice;
+  hebrew?: TutorVoice;
   log?(line: string): void;
 }
 
@@ -118,6 +153,7 @@ export class LiveVoice implements TutorVoice {
   private next = 0;
   private slow = 0;
   private broken = false;
+  private rough = false;
   private readonly waiting = new Map<number, { resolve(s: Speech): void; reject(e: Error): void; long: boolean }>();
 
   constructor(private readonly o: LiveVoiceOptions) {}
@@ -131,7 +167,7 @@ export class LiveVoice implements TutorVoice {
       workerData: {
         sherpaPath: find.resolve('sherpa-onnx-node'),
         files: Object.fromEntries(Object.entries(FILES).map(([k, f]) => [k, path.join(root, f)])),
-        threads: Math.max(2, Math.min(4, Math.floor(os.cpus().length / 2))),
+        threads: Math.max(2, Math.min(6, Math.floor(os.cpus().length / 2))),
       },
     });
     this.worker = worker;
@@ -145,7 +181,7 @@ export class LiveVoice implements TutorVoice {
         return;
       }
       if (waiter.long) this.judge((m.ms ?? 0) / 1000 / (m.samples.length / m.sampleRate));
-      waiter.resolve({ samples: m.samples, sampleRate: m.sampleRate });
+      waiter.resolve(tidied({ samples: m.samples, sampleRate: m.sampleRate }));
     });
     const fail = (why: string): void => {
       if (this.worker !== worker) return;
@@ -160,16 +196,19 @@ export class LiveVoice implements TutorVoice {
     worker.unref();
   }
 
-  /** Три фразы подряд медленнее речи — дальше говорит запасной голос. */
+  /** Не поспевает — сначала грубее синтез; и так не успел несколько фраз подряд — дальше говорит запасной голос. */
   private judge(ratio: number): void {
     this.slow = ratio > TOO_SLOW ? this.slow + 1 : 0;
-    if (this.slow < 3 || !this.o.fallback) return;
+    this.rough ||= this.slow >= 2;
+    if (this.slow < 6 || !this.o.fallback) return;
     this.o.log?.(`живой голос не поспевает (${ratio.toFixed(2)} от длительности речи) — дальше говорит запасной`);
     this.broken = true;
   }
 
   async say(text: string, options: SayOptions): Promise<Speech> {
-    if (this.broken || !this.speaks(options.language) || !liveVoiceInstalled(this.o.installRoot)) return this.other(text, options);
+    // Иврита у Supertonic и обычных голосов нет.
+    if (options.language === 'he') return this.o.hebrew ? this.o.hebrew.say(text, options) : Promise.reject(new Error('голоса на иврите нет'));
+    if (this.broken || !liveVoiceInstalled(this.o.installRoot)) return this.other(text, options);
     this.warm();
     const worker = this.worker;
     if (!worker) return this.other(text, options);
@@ -177,17 +216,12 @@ export class LiveVoice implements TutorVoice {
     try {
       return await new Promise<Speech>((resolve, reject) => {
         this.waiting.set(id, { resolve, reject, long: text.length > 30 });
-        worker.postMessage({ id, text, sid: (options.voice ?? 0) % LIVE_VOICE.speakers, speed: 1.05 * (options.speed ?? 1), steps: options.hurry ? 4 : 6, lang: options.language });
+        worker.postMessage({ id, text, sid: (options.voice ?? 0) % LIVE_VOICE.speakers, speed: 1.05 * (options.speed ?? 1), steps: options.hurry ? (this.rough ? 3 : 4) : this.rough ? 4 : 6, lang: options.language });
       });
     } catch (error) {
       if (error instanceof Error && error.message === 'брошено') throw error;
       return this.other(text, options);
     }
-  }
-
-  /** Иврита у Supertonic нет. */
-  private speaks(language: SpeechLanguage): boolean {
-    return language !== 'he';
   }
 
   private other(text: string, options: SayOptions): Promise<Speech> {
@@ -198,6 +232,7 @@ export class LiveVoice implements TutorVoice {
   drop(): void {
     this.worker?.postMessage({ floor: this.next + 1 });
     this.o.fallback?.drop();
+    this.o.hebrew?.drop();
   }
 
   dispose(): void {
@@ -207,6 +242,7 @@ export class LiveVoice implements TutorVoice {
     for (const w of this.waiting.values()) w.reject(new Error('брошено'));
     this.waiting.clear();
     this.o.fallback?.dispose();
+    this.o.hebrew?.dispose();
   }
 }
 

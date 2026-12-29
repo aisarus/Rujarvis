@@ -21,6 +21,7 @@ function stage() {
       play: () => new Promise((r) => (endSound = r)),
       played: (_t, n, kind) => log.push(`${kind} ${n}`),
       speaking: (on) => log.push(on ? 'говорит' : 'молчит'),
+      over: () => log.push('твой ход'),
     },
     () => Promise.resolve(),
   );
@@ -54,6 +55,19 @@ describe('лента', () => {
     await tick();
     expect(s.log).toEqual(['говорит', 'say 0', 'фраза 0']);
   });
+  it('ход дописан раньше, чем озвучен: слово ученику — только после последней фразы', async () => {
+    const s = stage();
+    s.tape.push(say(0));
+    s.tape.end();
+    await tick();
+    expect(s.log).toEqual([]);
+    s.tape.clip(1, 0, clip);
+    await tick();
+    expect(s.log).not.toContain('твой ход');
+    s.sound();
+    await tick();
+    expect(s.log.slice(-2)).toEqual(['молчит', 'твой ход']);
+  });
   it('оборвали — остальное не играет, следующий ход чистый', async () => {
     const s = stage();
     s.tape.push(say(0));
@@ -69,6 +83,6 @@ describe('лента', () => {
     s.tape.clip(2, 0, null);
     s.tape.end();
     await tick();
-    expect(s.log.slice(4)).toEqual(['говорит', 'say 0', 'новая', 'молчит']);
+    expect(s.log.slice(4)).toEqual(['говорит', 'say 0', 'новая', 'молчит', 'твой ход']);
   });
 });

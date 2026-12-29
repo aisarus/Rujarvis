@@ -119,9 +119,9 @@ const tape = new Tape({
     drawAsks();
     return drawn;
   },
-  caption: (text, ms) => {
+  caption: (text, ms, aside) => {
     caption(text, ms);
-    log('tutor', text);
+    if (!aside) log('tutor', text);
   },
   play: (clip) => voice.play(clip),
   played: (turn, n, kind, y) => send({ type: 'played', turn, n, kind, y }),
@@ -129,6 +129,11 @@ const tape = new Tape({
     speaking = on;
     if (on) thinking = false;
     send({ type: 'speaking', on });
+    refresh();
+  },
+  over: () => {
+    thinking = false;
+    turnOpen = false;
     refresh();
   },
 });
@@ -507,6 +512,10 @@ window.tutor.on((m) => {
     case 'audio':
       tape.clip(m.turn, m.n, { samples: m.samples, sampleRate: m.sampleRate });
       return;
+    case 'murmur':
+      tape.push({ type: 'say', turn: m.turn, n: m.n, text: m.text });
+      tape.clip(m.turn, m.n, m);
+      return;
     case 'silent':
       tape.clip(m.turn, m.n, null);
       return;
@@ -515,8 +524,6 @@ window.tutor.on((m) => {
       turnOpen = true;
       break;
     case 'end-of-turn':
-      thinking = false;
-      turnOpen = false;
       tape.end();
       break;
     case 'hush':

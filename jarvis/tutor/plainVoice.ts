@@ -1,7 +1,7 @@
 /** Обычные голоса Джарвиса (Piper) — запасные для урока: их тянет любой компьютер. */
 
 import { DEFAULT_VOICE, isVoiceInstalled, Speaker } from '../voice/tts';
-import type { SayOptions, Speech, TutorVoice } from './voice';
+import { tidied, type SayOptions, type Speech, type TutorVoice } from './voice';
 
 export class PlainVoice implements TutorVoice {
   private readonly speakers = new Map<string, Speaker>();
@@ -24,7 +24,7 @@ export class PlainVoice implements TutorVoice {
       const { wav, sampleRate } = await this.speaker(language).say(text, options.speed ?? 1);
       const samples = new Float32Array((wav.length - 44) / 2);
       for (let i = 0; i < samples.length; i += 1) samples[i] = wav.readInt16LE(44 + i * 2) / 32768;
-      return { samples, sampleRate };
+      return tidied({ samples, sampleRate });
     });
     this.queue = run.catch(() => undefined);
     return run;

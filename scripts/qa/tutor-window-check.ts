@@ -4,7 +4,9 @@
  * `--stage` — без модели: на лист кладётся всё, что умеет рисовать репетитор,
  * рука ученика проводится мышью, снимки складываются в `--shots=<папка>`.
  * Без него — настоящий урок на копии учёбы: Claude, голос, доска, ответы
- * текстом и пером, закрытие посреди урока и возврат.
+ * текстом, закрытие посреди урока и возврат. `--solve` — решения на листе,
+ * пером и надписью, верные и неверные. `--voice` — ученик говорит в микрофон
+ * окна голосом Piper: ответы, перебивание, кашель, голос репетитора из колонок.
  */
 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,6 +22,7 @@ import { jarvisPaths } from '../../jarvis/setup/paths';
 import { SettingsStore } from '../../jarvis/setup/settings';
 import { StudyStore } from '../../jarvis/study/store';
 import { plotView } from '../../jarvis/tutor/lesson';
+import { PlainVoice } from '../../jarvis/tutor/plainVoice';
 import type { BoardItem, SheetChange, SheetThing } from '../../jarvis/tutor/types';
 
 const arg = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -38,6 +41,52 @@ app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 if (process.argv.includes('--calm')) app.commandLine.appendSwitch('force-prefers-reduced-motion');
 app.on('window-all-closed', () => undefined);
+app.on('web-contents-created', (_event, contents) => {
+  // Проверку гоняют и ночью: урок идёт, а колонки молчат.
+  contents.setAudioMuted(true);
+  if (!process.argv.includes('--voice')) return;
+  contents.debugger.attach();
+  void contents.debugger.sendCommand('Page.enable');
+  void contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_MICROPHONE });
+});
+
+/** Микрофон, в который говорит проверка: ровный шум комнаты, голос ученика и, по желанию, голос репетитора из колонок. */
+const FAKE_MICROPHONE = `(() => {
+  const connect = AudioNode.prototype.connect;
+  let speakers = null;
+  AudioNode.prototype.connect = function (to, ...rest) {
+    if (to instanceof AudioDestinationNode && !speakers) {
+      speakers = this.context.createMediaStreamDestination();
+      connect.call(this, speakers);
+    }
+    return connect.call(this, to, ...rest);
+  };
+  const lab = { context: null, out: null, leak: null };
+  const room = () => {
+    if (lab.context) return;
+    const c = (lab.context = new AudioContext({ sampleRate: 48000 }));
+    lab.out = c.createMediaStreamDestination();
+    const noise = c.createBuffer(1, 48000 * 2, 48000);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i += 1) d[i] = (Math.random() - 0.5) * 0.004;
+    const hiss = c.createBufferSource(); hiss.buffer = noise; hiss.loop = true; connect.call(hiss, lab.out); hiss.start();
+    lab.leak = c.createGain(); lab.leak.gain.value = 0; connect.call(lab.leak, lab.out);
+    if (speakers) connect.call(c.createMediaStreamSource(speakers.stream), lab.leak);
+  };
+  navigator.mediaDevices.getUserMedia = async () => { room(); return lab.out.stream.clone(); };
+  window.__student = {
+    leak: (k) => { room(); lab.leak.gain.value = k; },
+    play: (base64, rate, gain = 1) => new Promise((done) => {
+      room();
+      const raw = Uint8Array.from(atob(base64), (x) => x.charCodeAt(0));
+      const pcm = new Int16Array(raw.buffer);
+      const b = lab.context.createBuffer(1, pcm.length, rate);
+      const d = b.getChannelData(0);
+      for (let i = 0; i < pcm.length; i += 1) d[i] = (pcm[i] / 32768) * gain;
+      const s = lab.context.createBufferSource(); s.buffer = b; connect.call(s, lab.out); s.onended = () => done(true); s.start();
+    }),
+  };
+})();`;
 
 function win(): BrowserWindow {
   const w = tutorWindow();
@@ -83,6 +132,7 @@ const GLYPHS: Record<string, Array<Array<[number, number]>>> = {
   '-': [[[1, 10], [11, 10]]],
   '=': [[[1, 7], [11, 7]], [[1, 13], [11, 13]]],
   '/': [[[10, 0], [1, 20]]],
+  '.': [[[4, 18], [6, 18], [6, 20], [4, 20], [4, 18]]],
   '*': [[[6, 9], [7, 11], [5, 11], [6, 9]]],
 };
 
@@ -330,13 +380,23 @@ async function tools(got: FromPage[], send: (m: ToPage) => void): Promise<void> 
 
 // ——— Настоящий урок ———
 
-async function real(): Promise<void> {
+interface Live {
+  copy: string;
+  lines: string[];
+  state(): Promise<string>;
+  turnOver(limit?: number): Promise<boolean>;
+  talk(): Promise<string[]>;
+  type(text: string): Promise<void>;
+  done(): Promise<void>;
+}
+
+async function live(): Promise<Live | null> {
   const home = jarvisPaths();
   const source = path.join(home.data, 'study');
   if (!existsSync(source) || readdirSync(source).length === 0) {
     console.log('НЕЧЕМ МЕРИТЬ: заготовленных лекций нет — pnpm jarvis:study-prepare');
     app.exit(2);
-    return;
+    return null;
   }
   const copy = mkdtempSync(path.join(os.tmpdir(), 'jarvis-tutor-copy-'));
   cpSync(source, path.join(copy, 'study'), { recursive: true });
@@ -367,7 +427,26 @@ async function real(): Promise<void> {
   };
   const talk = (): Promise<string[]> => js(`[...document.querySelectorAll('#log p')].map((p) => (p.className === 'student' ? 'УЧЕНИК: ' : 'РЕПЕТИТОР: ') + p.textContent)`);
   const type = (text: string): Promise<void> => js(`(() => { const i = document.getElementById('text'); i.value = ${JSON.stringify(text)}; document.getElementById('say').requestSubmit(); })()`);
+  const done = async (): Promise<void> => {
+    const delays = [...(tutorRoomForCheck()?.delays ?? [])];
+    console.log(`задержки ответа, с: ${delays.map((d) => (d / 1000).toFixed(1)).join(', ')}`);
+    const bad = lines.filter((l) => l.startsWith('страница:'));
+    check('на странице нет ошибок', bad.length === 0, bad.join(' | '));
+    closeTutor();
+    await wait(1500);
+    try {
+      rmSync(copy, { recursive: true, force: true });
+    } catch {
+      // Процесс модели ещё держит папку — временная, система уберёт.
+    }
+  };
+  return { copy, lines, state, turnOver, talk, type, done };
+}
 
+async function real(): Promise<void> {
+  const it = await live();
+  if (!it) return;
+  const { copy, turnOver, talk, type } = it;
   showTutor({ kind: 'said', subject: arg('course') ?? 'статистикой' });
   showTutor({ kind: 'said', subject: 'статистикой' });
   check('репетитор начал сам и отдал ход', await turnOver(120_000));
@@ -396,22 +475,155 @@ async function real(): Promise<void> {
   check('тот же урок', tutorRoomForCheck()?.lesson.record.id === id);
   await shot('r3-возврат');
   console.log((await talk()).slice(-4).join('\n'));
-  const delays = [...(tutorRoomForCheck()?.delays ?? [])];
-  console.log(`задержки ответа, с: ${delays.map((d) => (d / 1000).toFixed(1)).join(', ')}`);
-  const bad = lines.filter((l) => l.startsWith('страница:'));
-  check('на странице нет ошибок', bad.length === 0, bad.join(' | '));
-  closeTutor();
-  await wait(1500);
-  try {
-    rmSync(copy, { recursive: true, force: true });
-  } catch {
-    // Процесс модели ещё держит папку — временная, система уберёт.
+  await it.done();
+}
+
+/** Число так, как его напишет ученик пером: глифы проверки знают цифры и знаки. */
+function plain(value: number): string {
+  return String(Math.round(value * 1000) / 1000);
+}
+
+/** Решения на листе: верное должно быть засчитано, неверное — нет, пером и надписью. */
+async function solve(): Promise<void> {
+  const it = await live();
+  if (!it) return;
+  const { turnOver, talk, type } = it;
+  showTutor({ kind: 'said', subject: arg('course') ?? 'статистикой' });
+  check('репетитор начал', await turnOver(120_000));
+  const current = (): ReturnType<NonNullable<ReturnType<typeof tutorRoomForCheck>>['lesson']['current']> => tutorRoomForCheck()?.lesson.current();
+  const fresh = async (used: ReadonlySet<string>): Promise<NonNullable<ReturnType<typeof current>> | null> => {
+    for (const ask of ['Дай мне задачу на счёт, решу на доске', 'Дай другую задачу с числовым ответом, посчитаю сам', 'Нужна задача, где в ответе число']) {
+      const now = current();
+      if (now?.kind === 'number' && !used.has(now.id) && now.attempts.length === 0) return now;
+      await type(ask);
+      await turnOver();
+    }
+    const now = current();
+    return now?.kind === 'number' && !used.has(now.id) ? now : null;
+  };
+  const free = async (): Promise<number> => {
+    const y = await js<number>(`(() => { const s = document.getElementById('sheet').getBoundingClientRect(); const k = s.width / 1000; return Math.max(0, ...[...document.querySelectorAll('#sheet .item, #sheet .thing, #sheet .line-no')].map((e) => (e.getBoundingClientRect().bottom - s.top) / k)); })()`);
+    await js(`document.getElementById('viewport').scrollTop = 1e6`);
+    await wait(1500);
+    return y + 25;
+  };
+  const press = (label: string): Promise<void> => js(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)}).click()`);
+  const attempts = (id: string): string => (tutorRoomForCheck()?.lesson.record.tasks.find((t) => t.id === id)?.attempts ?? []).map((a) => `${a.given}:${a.verdict}`).join(', ');
+  const used = new Set<string>();
+  const run = async (name: string, right: boolean, put: (value: string, y: number) => Promise<void>): Promise<void> => {
+    // Ошибся — та же задача ещё открыта, и верное решение пишется к ней.
+    const open = current();
+    const task = right && open?.kind === 'number' && open.attempts.length > 0 ? open : await fresh(used);
+    if (!task || task.reference === undefined) {
+      check(name, false, 'задачи с числом не дождался');
+      return;
+    }
+    used.add(task.id);
+    const value = plain(right ? task.reference : task.reference * 2 + 3);
+    console.log(`  задача: ${task.text} | эталон ${task.reference} | пишу ${value}`);
+    await put(value, await free());
+    await wait(700);
+    await press('Проверь');
+    await turnOver();
+    const got = attempts(task.id).split(', ').at(-1) ?? '';
+    check(name, right ? got.endsWith(':correct') : got.endsWith(':wrong'), attempts(task.id) || 'попытки нет');
+    await shot(`s-${name}`);
+  };
+  const byPen = (value: string, y: number): Promise<void> => write(`=${value}`, 140, y, 2);
+  const byText = async (value: string, y: number): Promise<void> => {
+    await js(`document.querySelector('#ribbon [aria-label="Надпись"]').click()`);
+    await draw([[140, y], [141, y]]);
+    for (const c of `Ответ: ${value.replace('.', ',')}`) win().webContents.sendInputEvent({ type: 'char', keyCode: c });
+    await wait(200);
+    await js(`document.querySelector('.thing.editing').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await js(`document.querySelector('#ribbon [aria-label="Ручка"]').click()`);
+  };
+  await run('неверное пером не засчитано', false, byPen);
+  await run('верное пером засчитано', true, byPen);
+  await run('неверное надписью не засчитано', false, byText);
+  await run('верное надписью засчитано', true, byText);
+  console.log((await talk()).join('\n'));
+  await it.done();
+}
+
+/** Ученик говорит вслух: ответы, перебивание, шум и эхо. */
+async function voice(): Promise<void> {
+  const it = await live();
+  if (!it) return;
+  const { turnOver, talk, state } = it;
+  const mouth = new PlainVoice(jarvisPaths().voiceModels, { ru: arg('student') ?? 'vits-piper-ru_RU-ruslan-medium' });
+  const spoken = async (text: string): Promise<{ base64: string; rate: number; ms: number }> => {
+    const { samples, sampleRate } = await mouth.say(text, { language: 'ru' });
+    const pcm = Int16Array.from(samples, (v) => Math.max(-32768, Math.min(32767, Math.round(v * 32767))));
+    return { base64: Buffer.from(pcm.buffer).toString('base64'), rate: sampleRate, ms: (samples.length / sampleRate) * 1000 };
+  };
+  const play = (clip: { base64: string; rate: number }, gain = 0.8): Promise<boolean> => js(`window.__student.play(${JSON.stringify(clip.base64)}, ${clip.rate}, ${gain})`);
+  const heard = async (): Promise<string[]> => (await talk()).filter((t) => t.startsWith('УЧЕНИК'));
+  const until = async (wanted: string, limit: number): Promise<number | null> => {
+    const from = Date.now();
+    while (Date.now() - from < limit) {
+      if ((await state()) === wanted) return Date.now() - from;
+      await wait(25);
+    }
+    return null;
+  };
+  showTutor({ kind: 'said', subject: arg('course') ?? 'статистикой' });
+  check('репетитор начал', await turnOver(240_000));
+  for (const text of ['Я думаю, медиана это значение посередине.', 'Не понял, объясни ещё раз на примере.', 'А зачем это вообще нужно в жизни?']) {
+    const clip = await spoken(text);
+    const before = (await heard()).length;
+    await play(clip);
+    const answered = await turnOver();
+    const now = await heard();
+    check(`расслышал «${text}» и ответил`, answered && now.length === before + 1, now.at(-1));
   }
+
+  // Перебивание: просьба длинная, чтобы успеть вклиниться.
+  await play(await spoken('Расскажи подробно, как считать медиану по сгруппированным данным, шаг за шагом.'));
+  check('рассказывает', (await until('speaking', 20_000)) !== null);
+  await wait(2_500);
+  const cut = await spoken('Подожди, а что такое накопленная частота?');
+  const count = (await heard()).length;
+  void play(cut);
+  const quiet = await until('hearing', 3_000);
+  check('замолчал, когда я заговорил', quiet !== null && quiet < 900, `${quiet} мс от начала моей фразы`);
+  check('ответил на перебивание', (await turnOver()) && (await heard()).length === count + 1, (await heard()).at(-1));
+
+  // Кашель поверх речи: пауза на миг и дальше с того же места.
+  await play(await spoken('Объясни подробно, чем медиана отличается от среднего, на примере зарплат.'));
+  check('снова рассказывает', (await until('speaking', 20_000)) !== null);
+  await wait(1_500);
+  const cough = Int16Array.from({ length: 48_000 * 0.45 }, (_, i) => (Math.random() - 0.5) * 30_000 * Math.exp(-((i / 48_000 - 0.12) ** 2) / 0.006));
+  const beforeCough = (await heard()).length;
+  await play({ base64: Buffer.from(cough.buffer).toString('base64'), rate: 48_000 });
+  await wait(1_500);
+  check('от кашля не сбился', (await state()) === 'speaking' && (await heard()).length === beforeCough, `состояние ${await state()}`);
+  await turnOver();
+
+  // Колонки без подавления эха: свой же голос возвращается в микрофон.
+  for (const [name, leak] of [['тихое эхо', 0.05], ['громкое эхо', 0.35]] as const) {
+    await play(await spoken('Приведи ещё один пример с числами.'));
+    await js(`window.__student.leak(${leak})`);
+    const beforeEcho = (await heard()).length;
+    const ok = await turnOver();
+    await wait(2_500);
+    check(`${name}: себя за ученика не принял`, ok && (await heard()).length <= beforeEcho + 1, (await heard()).slice(beforeEcho).join(' | '));
+    await js(`window.__student.leak(0)`);
+  }
+  await play(await spoken('Стоп.'));
+  await wait(2_000);
+  console.log((await talk()).join('\n'));
+  const waits = [...(tutorRoomForCheck()?.delays ?? [])].slice(1);
+  const slow = [...waits].sort((a, b) => a - b)[Math.floor(waits.length / 2)] ?? Infinity;
+  check('обычный ответ начинается в пределах 3 с', slow <= 3_000, `середина ${(slow / 1000).toFixed(1)} с`);
+  mouth.dispose();
+  await it.done();
 }
 
 void app.whenReady().then(async () => {
   try {
-    await (process.argv.includes('--stage') ? stage() : real());
+    const mode = process.argv.includes('--stage') ? stage : process.argv.includes('--solve') ? solve : process.argv.includes('--voice') ? voice : real;
+    await mode();
   } catch (error) {
     check('проверка дошла до конца', false, error instanceof Error ? (error.stack ?? error.message) : String(error));
   }

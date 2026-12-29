@@ -19,21 +19,24 @@ import type { StudyStore } from '../jarvis/study/store';
 import { ClaudeBrain, TUTOR_MODEL } from '../jarvis/tutor/brain';
 import { courseBrief, rankTopics, type CourseBrief } from '../jarvis/tutor/brief';
 import { chooseLesson, SCENES, type CourseInfo, type LessonStart, type LessonWish } from '../jarvis/tutor/choose';
+import { hearBilingual } from '../jarvis/tutor/bilingual';
 import { EAR_RATE } from '../jarvis/tutor/ears';
+import { HEBREW_VOICE_BYTES, hebrewVoiceInstalled, HebrewVoice, installHebrewVoice } from '../jarvis/tutor/hebrewVoice';
 import { Lesson } from '../jarvis/tutor/lesson';
 import { PlainVoice } from '../jarvis/tutor/plainVoice';
+import { hurry } from '../jarvis/tutor/priority';
 import { courseSystemPrompt, languageSystemPrompt } from '../jarvis/tutor/prompt';
 import { Room } from '../jarvis/tutor/room';
 import { LessonStore } from '../jarvis/tutor/store';
 import type { LessonPlan, LessonRecord, SheetLook, SpeechLanguage } from '../jarvis/tutor/types';
 import { createDetector, installVad, vadInstalled } from '../jarvis/tutor/vad';
 import { installLiveVoice, liveVoiceInstalled, LiveVoice, withoutStress } from '../jarvis/tutor/voice';
-import { findGpuWhisper, gpuWhisperDir, startGpuWhisper, type GpuWhisperServer } from '../jarvis/voice/gpuWhisper';
+import { findGpuWhisper, gpuWhisperDir, installedLectureModel, lectureModelFor, startGpuWhisper, type GpuWhisperServer } from '../jarvis/voice/gpuWhisper';
 import { createGpuTranscriber, isWhisperServerReady, WHISPER_SERVER_PORT } from './gpuTranscriber';
 import { lectureState, onLectureState } from './lectureMode';
 import { onStudyLesson, showStudy, studySources } from './study';
 import type { ChoiceView, FromPage, LessonView, ToPage } from './tutorContract';
-import { focusTutorWindow, openTutorWindow, sendToTutor } from './tutorWindow';
+import { focusTutorWindow, openTutorWindow, sendToTutor, tutorPagePid } from './tutorWindow';
 
 /** Слух, который даёт голосовой мост, пока он поднят. */
 export interface TutorHearing {
@@ -60,6 +63,7 @@ export interface TutorSetup {
 }
 
 const OWN_SERVER_PORT = WHISPER_SERVER_PORT + 3;
+const HEBREW_SERVER_PORT = WHISPER_SERVER_PORT + 4;
 const RETURN_TURNS = 12;
 
 let setup: TutorSetup | null = null;
@@ -103,12 +107,16 @@ class Desk {
   private readonly waiting: ToPage[] = [];
   private readonly lessons: LessonStore;
   private ownServer: Promise<GpuWhisperServer | null> | null = null;
+  private hebrewServer: Promise<GpuWhisperServer | null> | null = null;
   private readonly snapshots = new Map<number, (look: SheetLook | null) => void>();
   private nextSnapshot = 0;
   private generation = 0;
+  /** Пока сервер иврита грузится, слушает общий. */
+  private hebrewEndpoint: string | null = null;
   private closed = false;
   private readonly stopWatchingLecture: () => void;
-  private installing = false;
+  private readonly calmDown = hurry(0);
+  private readonly fetching = new Set<string>();
 
   constructor(
     private readonly s: TutorSetup,
@@ -149,6 +157,7 @@ class Desk {
     switch (m.type) {
       case 'ready':
         this.pageReady = true;
+        hurry(tutorPagePid());
         for (const w of this.waiting.splice(0)) sendToTutor(w);
         this.begin(this.wish);
         return;
@@ -259,7 +268,7 @@ class Desk {
         }))
         .filter((c) => c.topics.length > 0),
       scenes: (['en', 'he'] as const).flatMap((target) => SCENES[target].map((s) => ({ target, level: s.level, scene: s[lang] }))),
-      hebrew: false,
+      hebrew: true,
     };
     this.send({ type: 'choice', view });
   }
@@ -310,12 +319,20 @@ class Desk {
     });
     brain.warm();
     const { voiceModels } = this.s.paths;
-    const voice = new LiveVoice({ installRoot: voiceModels, fallback: new PlainVoice(voiceModels, { [lang]: settings().voiceId }), log: (l) => this.log(l) });
+    const hebrew = new HebrewVoice(voiceModels);
+    const voice = new LiveVoice({ installRoot: voiceModels, fallback: new PlainVoice(voiceModels, { [lang]: settings().voiceId }), hebrew, log: (l) => this.log(l) });
     if (liveVoiceInstalled(voiceModels)) voice.warm();
-    else this.fetchVoice();
+    else void this.fetchVoice();
+    if (/\p{Script=Hebrew}/u.test(system) || speech === 'he') {
+      const ready = hebrewVoiceInstalled(voiceModels) ? Promise.resolve() : this.fetchHebrewVoice();
+      // На курсе это голос отдельных терминов, а на уроке иврита без него говорить нечем.
+      if (speech === 'he') await ready;
+      void ready.then(() => hebrew.warm());
+    }
 
     const vad = path.join(this.s.paths.home, 'models', 'vad');
     const listens = lectureState() === 'off' && (await this.canHear());
+    if (listens && speech === 'he') this.hebrewServer ??= this.startHebrewServer();
     if (listens && !vadInstalled(vad)) await installVad(vad).catch((error: unknown) => this.log(`детектор речи не скачался: ${error instanceof Error ? error.message : String(error)}`));
     if (generation !== this.generation || this.closed) {
       brain.dispose();
@@ -340,7 +357,7 @@ class Desk {
         ),
       voice,
       language: speech,
-      ...(ears ? { detector: createDetector(vad), transcribe: (samples: Float32Array) => this.transcribe(samples, speech, words) } : {}),
+      ...(ears ? { detector: createDetector(vad), transcribe: (samples: Float32Array) => (plan.mode === 'language' ? this.transcribeLesson(samples, speech, lang, words) : this.transcribe(samples, speech, words)) } : {}),
       send: (m) => this.send(m),
       snapshot: () => this.snapshot(),
       log: (l) => this.log(l),
@@ -376,6 +393,7 @@ class Desk {
         server.stop();
         return null;
       }
+      hurry(server.pid);
       // Первая фраза иначе платит секунды за разгон видеокарты.
       await createGpuTranscriber({ endpoint: server.endpoint }).transcribe(new Float32Array(EAR_RATE), EAR_RATE).catch(() => undefined);
       return server;
@@ -392,6 +410,35 @@ class Desk {
     throw new Error('слушать нечем');
   }
 
+  /** Точная модель иврита ставится для лекций; нет её — хватит и общей. */
+  private async startHebrewServer(): Promise<GpuWhisperServer | null> {
+    const dir = gpuWhisperDir(this.s.paths.home);
+    const [files, model] = await Promise.all([findGpuWhisper(dir).catch(() => null), installedLectureModel(dir, lectureModelFor('he'))]);
+    if (!files || !model) return null;
+    try {
+      const server = await startGpuWhisper({ ...files, model }, { port: HEBREW_SERVER_PORT, isReady: isWhisperServerReady, readyMs: 180_000, log: (l) => this.log(`сервер иврита: ${l.slice(0, 160)}`) });
+      if (this.closed) {
+        server.stop();
+        return null;
+      }
+      hurry(server.pid);
+      await createGpuTranscriber({ endpoint: server.endpoint, language: 'he' }).transcribe(new Float32Array(EAR_RATE), EAR_RATE).catch(() => undefined);
+      this.hebrewEndpoint = server.endpoint;
+      return server;
+    } catch (error) {
+      this.log(`слух на иврите не поднялся: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
+  }
+
+  private async transcribeLesson(samples: Float32Array, target: SpeechLanguage, native: SpeechLanguage, words: () => string): Promise<string> {
+    const endpoint = hearing?.endpoint() ?? (await this.ownServer)?.endpoint ?? null;
+    if (!endpoint) return this.transcribe(samples, target, words);
+    const hear = (at: string, language: string) => createGpuTranscriber({ endpoint: at, language, withConfidence: true, ...(language === target ? { prompt: words } : {}) }).transcribe(samples, EAR_RATE);
+    const special = target === 'he' ? this.hebrewEndpoint : null;
+    return hearBilingual({ native, target, general: (language) => hear(endpoint, language), ...(special ? { special: () => hear(special, 'he') } : {}) });
+  }
+
   private whyDeaf(): string {
     if (lectureState() !== 'off') return tr('Идёт запись лекции, поэтому урок без звука: пиши на листе или текстом.', 'A lecture is being recorded, so this lesson is silent: write on the sheet or type.');
     return tr('Распознавание речи не установлено. Пиши на листе или текстом, репетитор всё прочтёт.', 'Speech recognition is not installed. Write on the sheet or type; the tutor will read it.');
@@ -404,26 +451,43 @@ class Desk {
     this.send(on ? { type: 'hearing', state: 'none', why: this.whyDeaf() } : { type: 'hearing', state: this.room.hears ? 'ready' : 'none' });
   }
 
-  private fetchVoice(): void {
-    if (this.installing) return;
-    this.installing = true;
-    const text = tr('Скачиваю живой голос, 123 МБ. Пока говорю обычным.', 'Downloading a livelier voice, 123 MB. Using the plain one for now.');
-    this.send({ type: 'notice', text, progress: 0 });
+  private fetchVoice(): Promise<void> {
+    return this.fetch('live', (p) => installLiveVoice(this.s.paths.voiceModels, p), {
+      going: tr('Скачиваю живой голос, 123 МБ. Пока говорю обычным.', 'Downloading a livelier voice, 123 MB. Using the plain one for now.'),
+      done: tr('Живой голос готов.', 'The livelier voice is ready.'),
+      failed: tr('Живой голос не скачался, говорю обычным. Попробую в следующий раз.', 'The livelier voice did not download; using the plain one. Will retry next time.'),
+    });
+  }
+
+  private fetchHebrewVoice(): Promise<void> {
+    const size = Math.round(HEBREW_VOICE_BYTES / 1024 / 1024);
+    return this.fetch('hebrew', (p) => installHebrewVoice(this.s.paths.voiceModels, p), {
+      going: tr(`Скачиваю голос на иврите, ${size} МБ. Это один раз.`, `Downloading the Hebrew voice, ${size} MB. This happens once.`),
+      done: tr('Голос на иврите готов.', 'The Hebrew voice is ready.'),
+      failed: tr('Голос на иврите не скачался: иврит будет только текстом. Попробую в следующий раз.', 'The Hebrew voice did not download: Hebrew will be text only. Will retry next time.'),
+    });
+  }
+
+  /** Скачать голос, показывая ход; отказ урок не останавливает. */
+  private async fetch(what: string, install: (onProgress: (p: { ratio?: number | null }) => void) => Promise<unknown>, say: { going: string; done: string; failed: string }): Promise<void> {
+    if (this.fetching.has(what)) return;
+    this.fetching.add(what);
+    this.send({ type: 'notice', text: say.going, progress: 0 });
     let shown = 0;
-    void installLiveVoice(this.s.paths.voiceModels, (p) => {
-      const percent = Math.floor((p.ratio ?? 0) * 100);
-      if (percent < shown + 3) return;
-      shown = percent;
-      this.send({ type: 'notice', text, progress: percent });
-    })
-      .then(() => this.send({ type: 'notice', text: tr('Живой голос готов.', 'The livelier voice is ready.') }))
-      .catch((error: unknown) => {
-        this.log(`живой голос не скачался: ${error instanceof Error ? error.message : String(error)}`);
-        this.send({ type: 'notice', text: tr('Живой голос не скачался, говорю обычным. Попробую в следующий раз.', 'The livelier voice did not download; using the plain one. Will retry next time.') });
-      })
-      .finally(() => {
-        this.installing = false;
+    try {
+      await install((p) => {
+        const percent = Math.floor((p.ratio ?? 0) * 100);
+        if (percent < shown + 3) return;
+        shown = percent;
+        this.send({ type: 'notice', text: say.going, progress: percent });
       });
+      this.send({ type: 'notice', text: say.done });
+    } catch (error) {
+      this.log(`не скачалось (${what}): ${error instanceof Error ? error.message : String(error)}`);
+      this.send({ type: 'notice', text: say.failed });
+    } finally {
+      this.fetching.delete(what);
+    }
   }
 
   close(): void {
@@ -431,8 +495,9 @@ class Desk {
     this.closed = true;
     this.generation += 1;
     this.stopWatchingLecture();
+    this.calmDown();
     this.leaveRoom();
-    void this.ownServer?.then((server) => server?.stop());
+    for (const own of [this.ownServer, this.hebrewServer]) void own?.then((server) => server?.stop());
     hearing?.onLesson(false);
     if (desk === this) desk = null;
     closeTutorWindow();

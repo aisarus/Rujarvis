@@ -119,7 +119,10 @@ export class Lesson {
   private turnVerdict: Verdict | null = null;
   private heardNumbers: number[] = [];
   private said = '';
-  private sawBoard = false;
+  /** Что ученик напечатал на листе — словами. */
+  private printed = '';
+  /** На снимке есть рукописное: какие там числа, знает только модель. */
+  private sawInk = false;
   private firstSay = true;
   private notes: string[] = [];
   private lastAt: number;
@@ -167,7 +170,8 @@ export class Lesson {
     this.active();
     this.said = text;
     const look = turn.board;
-    this.sawBoard = look !== undefined;
+    this.sawInk = Boolean(look?.png);
+    this.printed = look && !look.png ? look.text : '';
     this.heardNumbers = numbersIn(text);
     this.turnVerdict = null;
     if (text) this.record.turns.push({ who: 'student', text, at: this.now() });
@@ -516,8 +520,8 @@ export class Lesson {
       return;
     }
     const given = answerNumber(value);
-    const heard = given !== null && this.heardNumbers.some((n) => sameAnswer(n, given) || sameAnswer(given, n));
-    if (given === null || (!heard && !this.sawBoard)) {
+    const heard = given !== null && [...this.heardNumbers, ...numbersIn(this.printed)].some((n) => sameAnswer(n, given) || sameAnswer(given, n));
+    if (given === null || (!heard && !this.sawInk)) {
       this.notes.push(`[Ответ «${value}» не засчитан: ученик его не называл.]`);
       return;
     }
@@ -564,9 +568,9 @@ export class Lesson {
       if (verdict === 'correct' && this.turnVerdict !== 'correct') this.reject(control, '[Зачёт за это задание ставит программа: верного ответа ученик ещё не дал.]');
       return;
     }
-    const given = this.said || 'ответ на доске';
+    const given = [this.said, this.printed].filter(Boolean).join('\n') || 'ответ на доске';
     this.settle(task, verdict, given, why);
-    if (!this.d.examine || this.sawBoard) return;
+    if (!this.d.examine || this.sawInk) return;
     const material = [this.d.brief?.notes, this.d.brief?.transcript].filter(Boolean).join('\n').slice(0, 9_000);
     void this.d
       .examine(examinerPrompt(task, given, material))

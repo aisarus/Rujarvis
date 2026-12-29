@@ -18,6 +18,7 @@ import { looksUsageLimited } from '../backends/process';
 import { cliLaunch } from '../backends/spawnCli';
 import { agentEnv } from '../backends/subscriptionEnv';
 import { forgetChild, stopChildTree, trackChild } from '../tasks/reaper';
+import { hurry } from './priority';
 
 /** Быстрее «sonnet» по умолчанию: первая фраза через 1,1 с против 1,5 (замер 28.12.2026). */
 export const TUTOR_MODEL = 'claude-sonnet-5-6';
@@ -108,6 +109,8 @@ export class ClaudeBrain implements TutorBrain {
     const args = [
       '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       ...(this.model ? ['--model', this.model] : []),
+      // Новые модели размышляют и при нулевом MAX_THINKING_TOKENS: 3–6 с молчания против 1–2 с на низком усилии.
+      '--effort', 'low',
       '--tools', '', '--strict-mcp-config', '--setting-sources', '',
       '--system-prompt-file', prompt,
       ...(this.session ? ['--resume', this.session] : []),
@@ -115,7 +118,7 @@ export class ClaudeBrain implements TutorBrain {
     const launch = cliLaunch(this.o.command, args);
     const child = (this.o.spawnProcess ?? spawn)(launch.command, launch.args, {
       cwd: this.o.cwd,
-      // Размышления стоят секунд молчания; задачи с эталоном считает программа.
+      // Задачи с эталоном считает программа — размышлять модели незачем.
       env: { ...(this.o.env ?? agentEnv()), MAX_THINKING_TOKENS: '0' },
       shell: launch.shell,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -125,6 +128,7 @@ export class ClaudeBrain implements TutorBrain {
     this.buffer = '';
     this.stderr = '';
     trackChild(child.pid);
+    if (!this.o.spawnProcess) hurry(child.pid);
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', (chunk: string) => this.read(child, chunk));
     child.stderr?.setEncoding('utf8');

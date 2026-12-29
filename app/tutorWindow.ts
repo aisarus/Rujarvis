@@ -41,6 +41,11 @@ export function sendToTutor(message: ToPage): void {
   if (target && !target.webContents.isDestroyed()) target.webContents.send(TUTOR_CHANNEL, message);
 }
 
+/** Процесс страницы: звук и микрофон урока живут в нём. */
+export function tutorPagePid(): number | undefined {
+  return tutorWindow()?.webContents.getOSProcessId() || undefined;
+}
+
 export function focusTutorWindow(): boolean {
   const target = tutorWindow();
   if (!target) return false;

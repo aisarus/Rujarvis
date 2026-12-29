@@ -23,7 +23,7 @@ const START_MS = 90;
 /** Столько речи подряд поверх репетитора — придержать его. */
 const HUSH_MS = 220;
 /** Первая тишина, на которой фраза уходит в распознавание заранее. */
-const PEEK_MS = 300;
+const PEEK_MS = 240;
 const DONE_MS = 480;
 const UNSURE_MS = 1_000;
 const THINKING_MS = 2_300;

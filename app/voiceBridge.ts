@@ -108,6 +108,7 @@ import {
 } from './lectureMode';
 import { createFileDecoder } from './lectureFileDecode';
 import { prepareStudyFor, setStudyHearing, showStudy } from './study';
+import { hurry } from '../jarvis/tutor/priority';
 import { setTutorHearing, showTutor } from './tutor';
 import { setBrain } from '../jarvis/lecture/summarize';
 import { displayMediaGrant } from './systemAudio';
@@ -1809,12 +1810,15 @@ async function поднятьМост(options: {
       console.log(on ? '[jarvis:study] окно учёбы пишет ответ — команды не слушаю' : '[jarvis:study] ответ записан — слушаю команды');
     },
   );
+  let спокойно = (): void => undefined;
   setTutorHearing({
     endpoint: () => серверРаспознавания?.endpoint ?? (process.env.JARVIS_GPU_STT?.trim() || null),
     transcribe: async (samples, sampleRate) => (await transcriber.transcribe(samples, sampleRate)).text,
     onLesson: (on) => {
       if (on === урокИдёт) return;
       урокИдёт = on;
+      if (on) спокойно = hurry(серверРаспознавания?.pid);
+      else спокойно();
       console.log(on ? '[jarvis:tutor] идёт урок — слушает репетитор' : '[jarvis:tutor] урок закрыт — слушаю команды');
     },
   });
