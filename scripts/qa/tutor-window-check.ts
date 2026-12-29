@@ -7,6 +7,7 @@
  * текстом, закрытие посреди урока и возврат. `--solve` — решения на листе,
  * пером и надписью, верные и неверные. `--voice` — ученик говорит в микрофон
  * окна голосом Piper: ответы, перебивание, кашель, голос репетитора из колонок.
+ * `--speak=he|en` — разговор на языке, где ученик переспрашивает по-русски.
  */
 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,9 +22,10 @@ import { openTutorWindow, sendToTutor, tutorWindow } from '../../app/tutorWindow
 import { jarvisPaths } from '../../jarvis/setup/paths';
 import { SettingsStore } from '../../jarvis/setup/settings';
 import { StudyStore } from '../../jarvis/study/store';
+import { HebrewVoice } from '../../jarvis/tutor/hebrewVoice';
 import { plotView } from '../../jarvis/tutor/lesson';
 import { PlainVoice } from '../../jarvis/tutor/plainVoice';
-import type { BoardItem, SheetChange, SheetThing } from '../../jarvis/tutor/types';
+import type { BoardItem, SheetChange, SheetThing, SpeechLanguage } from '../../jarvis/tutor/types';
 
 const arg = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -44,24 +46,29 @@ app.on('window-all-closed', () => undefined);
 app.on('web-contents-created', (_event, contents) => {
   // Проверку гоняют и ночью: урок идёт, а колонки молчат.
   contents.setAudioMuted(true);
-  if (!process.argv.includes('--voice')) return;
-  contents.debugger.attach();
-  void contents.debugger.sendCommand('Page.enable');
-  void contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_MICROPHONE });
+  if (!process.argv.includes('--voice') && !arg('speak')) return;
+  // Микрофон страница просит позже, когда поднялось распознавание.
+  contents.on('dom-ready', () => void contents.executeJavaScript(FAKE_MICROPHONE));
 });
 
 /** Микрофон, в который говорит проверка: ровный шум комнаты, голос ученика и, по желанию, голос репетитора из колонок. */
 const FAKE_MICROPHONE = `(() => {
+  if (window.__student) return;
   const connect = AudioNode.prototype.connect;
+  const lab = { context: null, out: null, leak: null };
   let speakers = null;
+  // Каждый клип репетитора заодно идёт в «колонки», откуда его слышит микрофон.
   AudioNode.prototype.connect = function (to, ...rest) {
-    if (to instanceof AudioDestinationNode && !speakers) {
-      speakers = this.context.createMediaStreamDestination();
+    if (this instanceof AudioBufferSourceNode && this.context !== lab.context) {
+      if (!speakers) {
+        speakers = this.context.createMediaStreamDestination();
+        room();
+        connect.call(lab.context.createMediaStreamSource(speakers.stream), lab.leak);
+      }
       connect.call(this, speakers);
     }
     return connect.call(this, to, ...rest);
   };
-  const lab = { context: null, out: null, leak: null };
   const room = () => {
     if (lab.context) return;
     const c = (lab.context = new AudioContext({ sampleRate: 48000 }));
@@ -71,7 +78,6 @@ const FAKE_MICROPHONE = `(() => {
     for (let i = 0; i < d.length; i += 1) d[i] = (Math.random() - 0.5) * 0.004;
     const hiss = c.createBufferSource(); hiss.buffer = noise; hiss.loop = true; connect.call(hiss, lab.out); hiss.start();
     lab.leak = c.createGain(); lab.leak.gain.value = 0; connect.call(lab.leak, lab.out);
-    if (speakers) connect.call(c.createMediaStreamSource(speakers.stream), lab.leak);
   };
   navigator.mediaDevices.getUserMedia = async () => { room(); return lab.out.stream.clone(); };
   window.__student = {
@@ -546,27 +552,98 @@ async function solve(): Promise<void> {
   await it.done();
 }
 
+interface Clip {
+  base64: string;
+  rate: number;
+  ms: number;
+}
+
+/** Рот ученика: его фразы идут в микрофон страницы. */
+function studentOf(it: Live) {
+  const voices = jarvisPaths().voiceModels;
+  const plain = new PlainVoice(voices, { ru: arg('student') ?? 'vits-piper-ru_RU-ruslan-medium' });
+  const hebrew = new HebrewVoice(voices);
+  const spoken = async (text: string, language: SpeechLanguage = 'ru'): Promise<Clip> => {
+    const { samples, sampleRate } = await (language === 'he' ? hebrew : plain).say(text, { language });
+    const pcm = Int16Array.from(samples, (v) => Math.max(-32768, Math.min(32767, Math.round(v * 32767))));
+    return { base64: Buffer.from(pcm.buffer).toString('base64'), rate: sampleRate, ms: (samples.length / sampleRate) * 1000 };
+  };
+  const play = (clip: Pick<Clip, 'base64' | 'rate'>, gain = 0.8): Promise<boolean> => js(`window.__student.play(${JSON.stringify(clip.base64)}, ${clip.rate}, ${gain})`);
+  const heard = async (): Promise<string[]> => (await it.talk()).filter((t) => t.startsWith('УЧЕНИК'));
+  const until = async (wanted: string, limit: number): Promise<number | null> => {
+    const from = Date.now();
+    while (Date.now() - from < limit) {
+      if ((await it.state()) === wanted) return Date.now() - from;
+      await wait(25);
+    }
+    return null;
+  };
+  const dispose = (): void => {
+    plain.dispose();
+    hebrew.dispose();
+  };
+  return { spoken, play, heard, until, dispose };
+}
+
+/** Середина задержек без первой: в первой репетитор читает конспект. */
+function usualDelay(): number {
+  const waits = [...(tutorRoomForCheck()?.delays ?? [])].slice(1).sort((a, b) => a - b);
+  return waits[Math.floor(waits.length / 2)] ?? Infinity;
+}
+
+/** Урок языка: ученик говорит на нём с ошибкой, а спрашивает по-русски. */
+async function speak(): Promise<void> {
+  const it = await live();
+  if (!it) return;
+  const target = arg('speak') === 'he' ? 'he' : 'en';
+  const mouth = studentOf(it);
+  const scene = target === 'he' ? 'кофе с собой у стойки в кампусе' : 'возврат бракованных наушников в магазин';
+  showTutor({ kind: 'language', target, level: 'basic', scene });
+  check('репетитор начал', await it.turnOver(240_000));
+  await shot('l1-начало');
+  const lines: Array<[SpeechLanguage, string, RegExp]> =
+    target === 'he'
+      ? [
+          ['he', 'שלום, אני רוצה קפה קר גדול.', /קפה/u],
+          ['ru', 'А как сказать «без сахара»?', /сахар/iu],
+          ['he', 'בלי סוכר, בבקשה. כמה זה עולה?', /סוכר/u],
+          ['he', 'אתמול אני הולך לקפה עם חברה שלי.', /אתמול/u],
+        ]
+      : [
+          ['en', 'Hello, I want to return this headphones.', /headphone/iu],
+          ['ru', 'А как сказать «левый наушник не работает»?', /наушник/iu],
+          ['en', 'The left one do not work. I buy it yesterday.', /left/iu],
+          ['en', 'No, I would like to get my money back, please.', /money/iu],
+        ];
+  for (const [language, text, sign] of lines) {
+    const before = (await mouth.heard()).length;
+    await mouth.play(await mouth.spoken(text, language));
+    const answered = await it.turnOver();
+    const now = await mouth.heard();
+    check(`расслышал «${text}» и ответил`, answered && now.length === before + 1 && sign.test(now.at(-1) ?? ''), now.at(-1));
+  }
+  await shot('l2-разговор');
+  const talk = await it.talk();
+  console.log(talk.join('\n'));
+  const tutor = talk.filter((t) => t.startsWith('РЕПЕТИТОР'));
+  const own = target === 'he' ? /\p{Script=Hebrew}/u : /\p{Script=Latin}{2}/u;
+  check('ведёт разговор на языке урока', tutor.filter((t) => own.test(t)).length >= tutor.length / 2);
+  const fixes = (tutorRoomForCheck()?.lesson.record.pages ?? []).flatMap((p) => p.items).filter((i) => i.op.op === 'fix').length;
+  check('ошибку разобрал на доске', fixes > 0, `разборов ${fixes}`);
+  const silent = it.lines.filter((l) => l.startsWith('фраза не озвучилась'));
+  check('каждая фраза прозвучала', silent.length === 0, silent.join(' | '));
+  check('обычный ответ начинается в пределах 3 с', usualDelay() <= 3_000, `середина ${(usualDelay() / 1000).toFixed(1)} с`);
+  mouth.dispose();
+  await it.done();
+}
+
 /** Ученик говорит вслух: ответы, перебивание, шум и эхо. */
 async function voice(): Promise<void> {
   const it = await live();
   if (!it) return;
   const { turnOver, talk, state } = it;
-  const mouth = new PlainVoice(jarvisPaths().voiceModels, { ru: arg('student') ?? 'vits-piper-ru_RU-ruslan-medium' });
-  const spoken = async (text: string): Promise<{ base64: string; rate: number; ms: number }> => {
-    const { samples, sampleRate } = await mouth.say(text, { language: 'ru' });
-    const pcm = Int16Array.from(samples, (v) => Math.max(-32768, Math.min(32767, Math.round(v * 32767))));
-    return { base64: Buffer.from(pcm.buffer).toString('base64'), rate: sampleRate, ms: (samples.length / sampleRate) * 1000 };
-  };
-  const play = (clip: { base64: string; rate: number }, gain = 0.8): Promise<boolean> => js(`window.__student.play(${JSON.stringify(clip.base64)}, ${clip.rate}, ${gain})`);
-  const heard = async (): Promise<string[]> => (await talk()).filter((t) => t.startsWith('УЧЕНИК'));
-  const until = async (wanted: string, limit: number): Promise<number | null> => {
-    const from = Date.now();
-    while (Date.now() - from < limit) {
-      if ((await state()) === wanted) return Date.now() - from;
-      await wait(25);
-    }
-    return null;
-  };
+  const mouth = studentOf(it);
+  const { spoken, play, heard, until } = mouth;
   showTutor({ kind: 'said', subject: arg('course') ?? 'статистикой' });
   check('репетитор начал', await turnOver(240_000));
   for (const text of ['Я думаю, медиана это значение посередине.', 'Не понял, объясни ещё раз на примере.', 'А зачем это вообще нужно в жизни?']) {
@@ -613,16 +690,14 @@ async function voice(): Promise<void> {
   await play(await spoken('Стоп.'));
   await wait(2_000);
   console.log((await talk()).join('\n'));
-  const waits = [...(tutorRoomForCheck()?.delays ?? [])].slice(1);
-  const slow = [...waits].sort((a, b) => a - b)[Math.floor(waits.length / 2)] ?? Infinity;
-  check('обычный ответ начинается в пределах 3 с', slow <= 3_000, `середина ${(slow / 1000).toFixed(1)} с`);
+  check('обычный ответ начинается в пределах 3 с', usualDelay() <= 3_000, `середина ${(usualDelay() / 1000).toFixed(1)} с`);
   mouth.dispose();
   await it.done();
 }
 
 void app.whenReady().then(async () => {
   try {
-    const mode = process.argv.includes('--stage') ? stage : process.argv.includes('--solve') ? solve : process.argv.includes('--voice') ? voice : real;
+    const mode = process.argv.includes('--stage') ? stage : process.argv.includes('--solve') ? solve : process.argv.includes('--voice') ? voice : arg('speak') ? speak : real;
     await mode();
   } catch (error) {
     check('проверка дошла до конца', false, error instanceof Error ? (error.stack ?? error.message) : String(error));

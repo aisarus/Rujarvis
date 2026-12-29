@@ -9,6 +9,17 @@ The installer downloads cua-driver (https://github.com/trycua/cua),
 Copyright (c) 2025 Cua AI, Inc., under the MIT License. It is not
 redistributed in this repository.
 
+The voice tutor downloads these models on first use. They are not
+redistributed in this repository:
+- Supertonic 3 (https://huggingface.co/Supertone/supertonic-3), by
+  Supertone Inc., under the OpenRAIL-M license, converted by the sherpa-onnx
+  project;
+- Piper voice "noa" (https://huggingface.co/thewh1teagle/piper-he-noa) and
+  ReNikud (https://huggingface.co/renikud/renikud), Hebrew speech and
+  grapheme-to-phoneme models, under CC BY 4.0. The Hebrew text-to-phoneme code
+  in jarvis/tutor/hebrewVoice.ts follows the ReNikud reference implementation;
+- Silero VAD (https://github.com/snakers4/silero-vad), under the MIT License.
+
 Interpreter Workstation
 Copyright 2026 Open Interpreter contributors
 
