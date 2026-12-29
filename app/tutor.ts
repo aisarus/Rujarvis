@@ -21,6 +21,7 @@ import { courseBrief, rankTopics, type CourseBrief } from '../jarvis/tutor/brief
 import { chooseLesson, SCENES, type CourseInfo, type LessonStart, type LessonWish } from '../jarvis/tutor/choose';
 import { hearBilingual } from '../jarvis/tutor/bilingual';
 import { EAR_RATE } from '../jarvis/tutor/ears';
+import { installLessonEars, LESSON_EARS, LessonHearing, lessonEarsInstalled } from '../jarvis/tutor/hearing';
 import { HEBREW_VOICE_BYTES, hebrewVoiceInstalled, HebrewVoice, installHebrewVoice } from '../jarvis/tutor/hebrewVoice';
 import { Lesson } from '../jarvis/tutor/lesson';
 import { PlainVoice } from '../jarvis/tutor/plainVoice';
@@ -31,7 +32,7 @@ import { LessonStore } from '../jarvis/tutor/store';
 import type { LessonPlan, LessonRecord, SheetLook, SpeechLanguage } from '../jarvis/tutor/types';
 import { createDetector, installVad, vadInstalled } from '../jarvis/tutor/vad';
 import { installLiveVoice, liveVoiceInstalled, LiveVoice, withoutStress } from '../jarvis/tutor/voice';
-import { findGpuWhisper, gpuWhisperDir, installedLectureModel, installLectureModel, lectureModelFor, startGpuWhisper, type GpuWhisperServer } from '../jarvis/voice/gpuWhisper';
+import { findGpuWhisper, gpuWhisperDir, installedLectureModel, lectureModelFor, startGpuWhisper, type GpuWhisperServer } from '../jarvis/voice/gpuWhisper';
 import { createGpuTranscriber, isWhisperServerReady, WHISPER_SERVER_PORT } from './gpuTranscriber';
 import { lectureState, onLectureState } from './lectureMode';
 import { onStudyLesson, showStudy, studySources } from './study';
@@ -64,7 +65,6 @@ export interface TutorSetup {
 
 const OWN_SERVER_PORT = WHISPER_SERVER_PORT + 3;
 const PRECISE_SERVER_PORT = WHISPER_SERVER_PORT + 4;
-/** Обычная фраза на свободной RTX 2050 — 0,4–0,7 с. */
 const PRECISE_TOO_SLOW_MS = 1_300;
 const PRECISE_PATIENCE_MS = 5_000;
 const RETURN_TURNS = 12;
@@ -116,8 +116,8 @@ class Desk {
   private generation = 0;
   /** Пока точная модель грузится, слушает обычная. */
   private preciseEndpoint: string | null = null;
-  private preciseFor: SpeechLanguage | null = null;
   private preciseAgain = false;
+  private readonly ownEars: LessonHearing;
   private preciseSlow = 0;
   private closed = false;
   private readonly stopWatchingLecture: () => void;
@@ -129,6 +129,7 @@ class Desk {
     private wish: LessonWish,
   ) {
     this.lessons = new LessonStore(path.join(s.paths.data, 'tutor'));
+    this.ownEars = new LessonHearing({ installRoot: this.earsRoot, log: (l) => this.log(l) });
     this.stopWatchingLecture = onLectureState((state) => this.lecture(state !== 'off'));
     openTutorWindow({
       language: s.settings().language,
@@ -137,6 +138,10 @@ class Desk {
       onMic: (frame, playing) => this.room?.mic(frame, playing),
       onClosed: () => this.close(),
     });
+  }
+
+  private get earsRoot(): string {
+    return path.join(this.s.paths.home, 'models', 'ears');
   }
 
   get busy(): boolean {
@@ -337,9 +342,8 @@ class Desk {
     }
 
     const vad = path.join(this.s.paths.home, 'models', 'vad');
-    const listens = lectureState() === 'off' && (await this.canHear());
-    // В разговоре по-английски язык каждой фразы ещё угадывать: крупной модели на это нужна лишняя секунда, а слышит она там не лучше.
-    if (listens && (plan.mode === 'course' || speech === 'he')) this.listenPrecisely(speech);
+    const listens = lectureState() === 'off' && (await this.canHear(speech));
+    if (listens && speech === 'he') this.preciseServer ??= this.startPrecise();
     if (listens && !vadInstalled(vad)) await installVad(vad).catch((error: unknown) => this.log(`детектор речи не скачался: ${error instanceof Error ? error.message : String(error)}`));
     if (generation !== this.generation || this.closed) {
       brain.dispose();
@@ -364,7 +368,7 @@ class Desk {
         ),
       voice,
       language: speech,
-      ...(ears ? { detector: createDetector(vad), transcribe: (samples: Float32Array, stale?: AbortSignal) => (plan.mode === 'language' ? this.transcribeLesson(samples, speech, lang, words, stale) : this.transcribe(samples, speech, words, stale)) } : {}),
+      ...(ears ? { detector: createDetector(vad), transcribe: (samples: Float32Array, stale?: AbortSignal) => this.hear(samples, speech, lang, words, stale) } : {}),
       send: (m) => this.send(m),
       snapshot: () => this.snapshot(),
       log: (l) => this.log(l),
@@ -383,7 +387,20 @@ class Desk {
 
   // ——— Слух ———
 
-  private async canHear(): Promise<boolean> {
+  private async canHear(language: SpeechLanguage): Promise<boolean> {
+    if (LESSON_EARS.languages.includes(language)) {
+      const fetched = lessonEarsInstalled(this.earsRoot) ? Promise.resolve() : this.fetchEars();
+      void fetched.then(() => !this.closed && this.ownEars.warm());
+      // Пока модель качается, слушает то, что уже стоит. Не стоит ничего — ждём.
+      if (this.ownEars.able) return true;
+      if (await this.usualEars()) return true;
+      await fetched;
+      return this.ownEars.able;
+    }
+    return this.usualEars();
+  }
+
+  private async usualEars(): Promise<boolean> {
     if (hearing) return true;
     this.ownServer ??= this.startServer();
     return (await this.ownServer) !== null;
@@ -411,41 +428,19 @@ class Desk {
   }
 
   private async transcribe(samples: Float32Array, language: SpeechLanguage, words: () => string, signal?: AbortSignal): Promise<string> {
-    const precise = await this.precisely(async (endpoint) => (await createGpuTranscriber({ endpoint, language, prompt: words, timeoutMs: PRECISE_PATIENCE_MS, signal }).transcribe(samples, EAR_RATE)).text, language, signal);
-    if (precise !== null) return precise;
     const endpoint = hearing?.endpoint() ?? (await this.ownServer)?.endpoint ?? null;
     if (endpoint) return (await createGpuTranscriber({ endpoint, language, prompt: words, signal }).transcribe(samples, EAR_RATE)).text;
     if (hearing) return hearing.transcribe(samples, EAR_RATE);
     throw new Error('слушать нечем');
   }
 
-  private listenPrecisely(language: SpeechLanguage): void {
-    const kind = language === 'he' ? 'he' : 'ru';
-    if (this.preciseFor === kind) return;
-    this.preciseFor = kind;
-    this.preciseAgain = false;
-    this.preciseEndpoint = null;
-    const before = this.preciseServer;
-    // Две крупные модели сразу в память видеокарты не поместятся.
-    this.preciseServer = (async () => {
-      (await before)?.stop();
-      return this.startPrecise(language);
-    })();
-  }
-
-  /**
-   * Своя крупная модель урока: для иврита — ивритская, иначе large-v3-turbo.
-   * Маленькая, что слушает команды, путает длинные фразы («чем медиально
-   * отличается от светнего»). Нет её, медленна или упала — слушает маленькая.
-   */
-  private async startPrecise(language: SpeechLanguage): Promise<GpuWhisperServer | null> {
+  /** Ивритская модель лекций, если стоит. Нет её, медленна или упала — слушает общая. */
+  private async startPrecise(): Promise<GpuWhisperServer | null> {
     const dir = gpuWhisperDir(this.s.paths.home);
     const files = await findGpuWhisper(dir).catch(() => null);
     if (!files) return null;
-    const source = lectureModelFor(language);
-    // Ивритская скачивается 1,6 ГБ: ради разговора — нет, она ставится вместе с лекциями.
-    if (language !== 'he' && !(await installedLectureModel(dir, source))) await this.fetchEars(dir);
-    const model = await installedLectureModel(dir, source);
+    // 1,6 ГБ ради разговора не качаем: она ставится вместе с лекциями.
+    const model = await installedLectureModel(dir, lectureModelFor('he'));
     if (!model || this.closed) return null;
     try {
       const server = await startGpuWhisper({ ...files, model }, { port: PRECISE_SERVER_PORT, isReady: isWhisperServerReady, readyMs: 180_000, log: (l) => this.log(`точный слух: ${l.slice(0, 160)}`) });
@@ -454,7 +449,7 @@ class Desk {
         return null;
       }
       hurry(server.pid);
-      const listen = createGpuTranscriber({ endpoint: server.endpoint, language });
+      const listen = createGpuTranscriber({ endpoint: server.endpoint, language: 'he' });
       await listen.transcribe(new Float32Array(EAR_RATE), EAR_RATE);
       const from = Date.now();
       await listen.transcribe(new Float32Array(EAR_RATE), EAR_RATE);
@@ -478,14 +473,15 @@ class Desk {
   }
 
   /** Спросить точную модель. Упала — поднять ещё раз, а эту фразу отдать обычной. */
-  private async precisely<T>(ask: (endpoint: string) => Promise<T>, language: SpeechLanguage, signal?: AbortSignal): Promise<T | null> {
+  private async precisely<T>(ask: (endpoint: string) => Promise<T>, signal?: AbortSignal): Promise<T | null> {
     const endpoint = this.preciseEndpoint;
     if (!endpoint) return null;
     const from = Date.now();
     try {
       const heard = await ask(endpoint);
-      this.preciseSlow = Date.now() - from > PRECISE_TOO_SLOW_MS ? this.preciseSlow + 1 : 0;
-      if (this.preciseSlow >= 3 && this.preciseEndpoint === endpoint) {
+      const ms = Date.now() - from;
+      this.preciseSlow = ms > PRECISE_TOO_SLOW_MS ? this.preciseSlow + (ms > PRECISE_TOO_SLOW_MS * 1.5 ? 2 : 1) : 0;
+      if (this.preciseSlow >= 2 && this.preciseEndpoint === endpoint) {
         this.log('точный слух не поспевает: видеокарта занята — дальше слушает обычный');
         this.dropPrecise();
       }
@@ -497,18 +493,33 @@ class Desk {
         this.dropPrecise();
         if (!this.preciseAgain) {
           this.preciseAgain = true;
-          this.preciseServer = this.startPrecise(language);
+          this.preciseServer = this.startPrecise();
         }
       }
       return null;
     }
   }
 
-  private async transcribeLesson(samples: Float32Array, target: SpeechLanguage, native: SpeechLanguage, words: () => string, signal?: AbortSignal): Promise<string> {
+  private async hear(samples: Float32Array, target: SpeechLanguage, native: SpeechLanguage, words: () => string, signal?: AbortSignal): Promise<string> {
+    if (LESSON_EARS.languages.includes(target) && this.ownEars.able) {
+      try {
+        return await this.ownEars.hear(samples, signal);
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        this.log(`слух урока отказал: ${error instanceof Error ? error.message : String(error)}`);
+        if (!(await this.usualEars())) throw error;
+      }
+    }
     const usual = hearing?.endpoint() ?? (await this.ownServer)?.endpoint ?? null;
-    if (!usual) return this.transcribe(samples, target, words, signal);
-    const hear = (at: string, language: string) => createGpuTranscriber({ endpoint: at, language, withConfidence: true, signal, ...(language === target ? { prompt: words } : {}) }).transcribe(samples, EAR_RATE);
-    return hearBilingual({ native, target, general: (language) => hear(usual, language), ...(target === 'he' ? { special: () => this.precisely((at) => hear(at, 'he'), 'he', signal) } : {}) });
+    if (!usual || native === target) return this.transcribe(samples, target, words, signal);
+    const ask = (at: string, language: string, timeoutMs?: number) =>
+      createGpuTranscriber({ endpoint: at, language, withConfidence: true, signal, timeoutMs, ...(language === target ? { prompt: words } : {}) }).transcribe(samples, EAR_RATE);
+    return hearBilingual({
+      native,
+      target,
+      general: (language) => ask(usual, language),
+      ...(target === 'he' ? { special: () => this.precisely((at) => ask(at, 'he', PRECISE_PATIENCE_MS), signal) } : {}),
+    });
   }
 
   private whyDeaf(): string {
@@ -540,12 +551,12 @@ class Desk {
     });
   }
 
-  private fetchEars(dir: string): Promise<void> {
-    const size = Math.round(lectureModelFor('ru').bytes / 1024 / 1024);
-    return this.fetch('ears', (p) => installLectureModel({ dir, language: 'ru', onProgress: (_what, progress) => p(progress) }), {
-      going: tr(`Скачиваю точный слух, ${size} МБ. Это один раз, урок идёт и без него.`, `Downloading sharper hearing, ${size} MB. This happens once; the lesson goes on without it.`),
-      done: tr('Точный слух готов.', 'Sharper hearing is ready.'),
-      failed: tr('Точный слух не скачался, слушаю обычным. Попробую в следующий раз.', 'Sharper hearing did not download; using the usual one. Will retry next time.'),
+  private fetchEars(): Promise<void> {
+    const size = Math.round(LESSON_EARS.bytes / 1024 / 1024);
+    return this.fetch('ears', (p) => installLessonEars(this.earsRoot, p), {
+      going: tr(`Скачиваю слух для урока, ${size} МБ. Это один раз.`, `Downloading hearing for lessons, ${size} MB. This happens once.`),
+      done: tr('Слух готов.', 'Hearing is ready.'),
+      failed: tr('Слух для урока не скачался. Попробую в следующий раз.', 'Hearing for lessons did not download. Will retry next time.'),
     });
   }
 
@@ -578,6 +589,7 @@ class Desk {
     this.stopWatchingLecture();
     this.calmDown();
     this.leaveRoom();
+    this.ownEars.dispose();
     for (const own of [this.ownServer, this.preciseServer]) void own?.then((server) => server?.stop());
     hearing?.onLesson(false);
     if (desk === this) desk = null;

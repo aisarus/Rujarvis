@@ -18,6 +18,9 @@ redistributed in this repository:
   ReNikud (https://huggingface.co/renikud/renikud), Hebrew speech and
   grapheme-to-phoneme models, under CC BY 4.0. The Hebrew text-to-phoneme code
   in jarvis/tutor/hebrewVoice.ts follows the ReNikud reference implementation;
+- GigaAM v4 (https://github.com/salute-developers/GigaAM), Russian and English
+  speech recognition, Copyright (c) 2026 Giga, under the MIT License, converted
+  by the sherpa-onnx project;
 - Silero VAD (https://github.com/snakers4/silero-vad), under the MIT License.
 
 Interpreter Workstation
