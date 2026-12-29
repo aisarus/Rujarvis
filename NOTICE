@@ -21,6 +21,9 @@ redistributed in this repository:
 - GigaAM v4 (https://github.com/salute-developers/GigaAM), Russian and English
   speech recognition, Copyright (c) 2026 Giga, under the MIT License, converted
   by the sherpa-onnx project;
+- zipformer2-66m-streaming-he
+  (https://huggingface.co/ivrit-ai/zipformer2-66m-streaming-he), Hebrew speech
+  recognition by Yakov Kolani, trained on ivrit.ai audio, under CC BY 4.0;
 - Silero VAD (https://github.com/snakers4/silero-vad), under the MIT License.
 
 Interpreter Workstation

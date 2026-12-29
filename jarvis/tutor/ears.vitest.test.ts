@@ -115,6 +115,19 @@ describe('поверх репетитора', () => {
     }
     expect((lengths[0] as number) - (lengths[1] as number)).toBe(480);
   });
+  it('начало, наполовину заглушённое колонками, возвращается', async () => {
+    let length = 0;
+    const ears = new Ears({
+      transcribe: (samples) => ((length = Math.round((samples.length / 16_000) * 1000)), Promise.resolve('Подожди, а почему делим?')),
+      tutor: () => speaking, isEcho: () => false, leaky: () => true, onListening: () => undefined, onHush: () => undefined, onFalseAlarm: () => undefined, onPhrase: () => undefined,
+    });
+    for (let i = 0; i < 40; i += 1) ears.frame(FRAME, true, true);
+    // Ученик громче колонок через кусок: до придержки проходит секунда с лишним.
+    for (let i = 0; i < 40; i += 1) ears.frame(FRAME, true, i % 3 === 2);
+    for (let i = 0; i < 10; i += 1) ears.frame(FRAME, false);
+    await tick();
+    expect(length).toBeGreaterThanOrEqual((40 + 3 + 8) * 32);
+  });
   it.each([['угу'], ['Да, понятно.'], ['[кашель]'], ['это эхо из колонок'], ['Субтитры сделал DimaTorzok']])('%s — показалось, репетитор продолжает', async (text) => {
     const r = room([text], speaking);
     await r.run(true, 400);
@@ -143,6 +156,12 @@ describe('поверх репетитора', () => {
     await r.run(true, 1_200);
     await r.run(false, 700);
     expect(r.log.at(-1)).toBe('Подожди, а почему делим? (перебил) @608');
+  });
+  it('вопрос словами самого репетитора — не эхо, если репетитор давно молчит', async () => {
+    const r = room(['А что такое эхо?'], speaking);
+    await r.run(true, 1_500);
+    await r.run(false, 700);
+    expect(r.log.at(-1)).toBe('А что такое эхо? (перебил) @608');
   });
   it('короткое «стоп» доходит и при слышных колонках', async () => {
     const r = room(['Стоп.'], speaking, undefined, true);

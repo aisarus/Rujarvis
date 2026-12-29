@@ -5,14 +5,12 @@
  * Обе модели (CC BY 4.0) считает onnxruntime-web в отдельном процессе.
  */
 
-import { existsSync } from 'node:fs';
-import { mkdir, rename } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-import { сверитьСумму } from '../voice/gpuWhisper';
-import { downloadFile, type ModelInstallProgress } from '../voice/modelArchive';
+import type { ModelInstallProgress } from '../voice/modelArchive';
 import { startEngine, type Engine } from './engine';
+import { installPack, packBytes, packInstalled } from './pack';
 import { tidied, type SayOptions, type Speech, type TutorVoice } from './voice';
 
 const PACK = 'piper-he_IL-noa-medium';
@@ -25,27 +23,11 @@ const FILES = [
   { file: 'noa.onnx', url: `${NOA}/he_IL-noa-medium.onnx`, bytes: 77_056_101, sha256: '83b18c0b8fad6ac00fcea5c5bdf3c1fdbec182f9eadad9f97bc423ab4e22be7d' },
 ] as const;
 
-export const HEBREW_VOICE_BYTES = FILES.reduce((n, f) => n + f.bytes, 0);
+export const HEBREW_VOICE_BYTES = packBytes(FILES);
 
-export function hebrewVoiceInstalled(installRoot: string): boolean {
-  return FILES.every((f) => existsSync(path.join(installRoot, PACK, f.file)));
-}
+export const hebrewVoiceInstalled = (installRoot: string): boolean => packInstalled(path.join(installRoot, PACK), FILES);
 
-export async function installHebrewVoice(installRoot: string, onProgress?: (p: ModelInstallProgress) => void): Promise<void> {
-  const root = path.join(installRoot, PACK);
-  await mkdir(root, { recursive: true });
-  let before = 0;
-  for (const f of FILES) {
-    const target = path.join(root, f.file);
-    if (!existsSync(target)) {
-      const partial = `${target}.partial`;
-      await downloadFile({ url: f.url, expectedBytes: f.bytes, onProgress: (p) => onProgress?.({ ...p, ratio: (before + (p.ratio ?? 0) * f.bytes) / HEBREW_VOICE_BYTES }) }, partial);
-      await сверитьСумму(partial, f.sha256, 'голос на иврите');
-      await rename(partial, target);
-    }
-    before += f.bytes;
-  }
-}
+export const installHebrewVoice = (installRoot: string, onProgress?: (p: ModelInstallProgress) => void): Promise<void> => installPack(path.join(installRoot, PACK), FILES, 'голос на иврите', onProgress);
 
 /** Кодом-строкой: переживает сборку в один файл, как остальные потоки синтеза. */
 const ENGINE = `

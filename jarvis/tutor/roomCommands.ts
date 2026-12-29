@@ -17,9 +17,12 @@ const PHRASES: Array<[RoomCommand, RegExp]> = [
   ['end', /^(?:(?:давай |всё |все )?(?:законч(?:им|и)(?: урок)?|заканчиваем|конец урока|на сегодня (?:всё|все|хватит))|end (?:the )?lesson|let'?s (?:finish|stop here)|that'?s (?:all|enough) for today|נסיים|סיימנו להיום)$/iu],
 ];
 
+/** «Стоп» поверх голоса из колонок доходит как «Стобу», «Стопл». */
+const MISHEARD_STOP = /^сто[пб]\p{L}{0,2}[.!]?$/iu;
+
 export function roomCommand(said: string): RoomCommand | null {
   const control = matchVoiceControl(said)?.control;
-  if (control === 'stop' || control === 'cancel' || control === 'mute') return 'stop';
+  if (control === 'stop' || control === 'cancel' || control === 'mute' || MISHEARD_STOP.test(said.trim())) return 'stop';
   if (control === 'pause') return 'pause';
   if (control === 'resume') return 'resume';
   const text = said.trim().replace(/[.!?…]+$/u, '').replace(/^(?:джарвис|jarvis|пожалуйста|слушай|а|ну|так|please)[\s,]+/iu, '').replace(/[\s,]+(?:пожалуйста|please)$/iu, '');

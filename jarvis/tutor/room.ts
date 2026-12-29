@@ -8,7 +8,7 @@
 
 import { matchVoiceControl } from '../voice/interrupts';
 import { EchoGuard } from '../voice/echo';
-import { Ears } from './ears';
+import { EAR_FRAME, Ears } from './ears';
 import { Leak, loudness } from './leak';
 import type { Lesson, StudentTurn } from './lesson';
 import { isOpener, OPENERS } from './openers';
@@ -115,9 +115,15 @@ export class Room {
             isEcho: (text) => this.echo.isOwnVoice(text),
             leaky: () => this.leak.audible,
             onListening: (on) => d.send({ type: 'listening', on }),
-            onHush: () => d.send({ type: 'hush' }),
+            onHush: () => {
+              d.send({ type: 'hush' });
+              d.log?.(`ученик поверх репетитора; колонки: ${this.leak.numbers}`);
+            },
             onFalseAlarm: () => d.send({ type: 'unhush' }),
-            onPhrase: (text, info) => void this.phrase(text, info.interrupted, info.waitedMs),
+            onPhrase: (text, info) => {
+              if (info.interrupted) this.leak.forget(Math.ceil(info.samples / EAR_FRAME));
+              void this.phrase(text, info.interrupted, info.waitedMs);
+            },
             log: d.log,
           })
         : null;

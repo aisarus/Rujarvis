@@ -18,9 +18,15 @@ const PLAYING = 0.003;
 const MARGIN = 1.7;
 /** Тише этой доли колонок в микрофоне, считай, и нет: подавление эха справилось. */
 const AUDIBLE = 0.04;
+/** И звучать обязано похоже: без эха сходство случайное, до 0,4, с эхом — от 0,65. */
+const ALIKE = 0.5;
+/** Ровный шум тоже дышит: громче фона во столько раз — ещё он. */
+const NOISE_SWING = 1.25;
 /** Комната гулкая: звук гаснет не сразу. */
 const TAIL = 0.72;
 const TAIL_FRAMES = 9;
+/** Детектор речи замолкает позже колонок: столько кусков он ещё договаривает за них. */
+const DETECTOR_TAIL = 14;
 
 export function loudness(frame: Float32Array): number {
   let sum = 0;
@@ -33,11 +39,20 @@ export class Leak {
   private readonly out: number[] = [];
   private lag = 0;
   private share: number | null = null;
+  /** То же, но без ровного шума комнаты. */
+  private pure = 0;
+  private noise = 0;
+  private likeness = 0;
   private sinceLearned = 0;
+
+  /** Для журнала: по каким числам решено. */
+  get numbers(): string {
+    return `доля ${this.pure.toFixed(3)}, сходство ${this.likeness.toFixed(2)}, задержка ${this.lag * 32} мс, шум ${this.noise.toFixed(4)}`;
+  }
 
   /** Слышны ли колонки в микрофоне вообще. */
   get audible(): boolean {
-    return this.share !== null && this.share > AUDIBLE;
+    return this.pure > AUDIBLE && this.likeness > ALIKE;
   }
 
   /** Объясняется ли этот кусок микрофона тем, что играло из колонок. */
@@ -51,8 +66,15 @@ export class Leak {
     this.sinceLearned += 1;
     if (this.sinceLearned >= LEARN_EVERY || this.share === null) this.learn();
     const played = this.played(this.mic.length - 1, this.lag);
-    if (played < PLAYING) return false;
-    return this.share === null || mic < played * this.share * MARGIN;
+    if (played >= PLAYING) return this.share === null || mic < played * this.share * MARGIN;
+    const justPlayed = this.out.slice(-(this.lag + DETECTOR_TAIL)).some((o) => o >= PLAYING);
+    return justPlayed && this.audible && mic < this.noise * 2;
+  }
+
+  /** Последние куски были голосом ученика: учиться по ним громкости колонок нельзя. */
+  forget(frames: number): void {
+    this.mic.splice(-frames);
+    this.out.splice(-frames);
   }
 
   /** Громкость колонок, какой её должен слышать микрофон на этом куске. */
@@ -87,14 +109,26 @@ export class Leak {
       }
     }
     if (best === -Infinity) return;
+    this.likeness = best;
+    this.noise = part(this.mic, 0.2) ?? 0;
+    const noise = this.noise * NOISE_SWING;
     const shares: number[] = [];
+    const pure: number[] = [];
     for (let i = 0; i < this.mic.length; i += 1) {
       const played = this.played(i, this.lag);
-      if (played >= PLAYING) shares.push((this.mic[i] as number) / played);
+      if (played < PLAYING) continue;
+      const mic = this.mic[i] as number;
+      shares.push(mic / played);
+      pure.push(Math.sqrt(Math.max(0, mic * mic - noise * noise)) / played);
     }
-    shares.sort((a, b) => a - b);
-    this.share = shares[Math.floor(shares.length * 0.8)] ?? null;
+    this.share = part(shares, 0.8);
+    this.pure = part(pure, 0.8) ?? 0;
   }
+}
+
+/** Значение, ниже которого лежит такая доля остальных. */
+function part(values: readonly number[], share: number): number | null {
+  return [...values].sort((a, b) => a - b)[Math.floor(values.length * share)] ?? null;
 }
 
 function correlation(xs: readonly number[], ys: readonly number[]): number {

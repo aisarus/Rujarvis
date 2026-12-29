@@ -18,9 +18,14 @@ export const EAR_RATE = 16_000;
 export const EAR_FRAME = 512;
 const FRAME_MS = (EAR_FRAME / EAR_RATE) * 1000;
 
-const PRE_ROLL_MS = 320;
+/** Детектор замечает речь на 0,14–0,31 с позже её начала, и перед первым словом распознаванию нужна тишина. */
+const PRE_ROLL_MS = 560;
 /** Поверх репетитора решаем дольше, и начало слова уходит дальше назад. */
 const PRE_ROLL_OVER_MS = 800;
+/** Слышны колонки — в запасе был бы голос репетитора: берём с первого куска, который громче колонок. */
+const PRE_ROLL_LEAKY_MS = 1_600;
+const LEAKY_GAP_MS = 320;
+const LEAD_FRAMES = 3;
 const START_MS = 90;
 /** Столько речи подряд поверх репетитора — придержать его. */
 const HUSH_MS = 220;
@@ -28,12 +33,16 @@ const HUSH_MS = 220;
 const PEEK_MS = 240;
 const DONE_MS = 480;
 const UNSURE_MS = 1_000;
+/** Слух на иврите не ставит точек: конец фразы видно хуже, но ждать секунду после каждой незачем. */
+const HEBREW_MS = 760;
 const THINKING_MS = 2_300;
 const MAX_PHRASE_MS = 60_000;
 /** Звук колонок в комнате затихает не сразу после паузы. */
 const ECHO_TAIL_MS = 260;
 /** Перебивающий говорит и дальше, а эхо смолкает вместе с репетитором. */
 const GOES_ON_MS = 160;
+/** Проговоривший столько один — уже точно не эхо, даже если повторяет слова репетитора: о них и спрашивают. */
+const ALONE_MS = 480;
 
 export interface EarsDeps {
   /** `stale` — человек заговорил дальше, ответ уже не нужен. */
@@ -80,7 +89,7 @@ export function heardText(raw: string): string {
 }
 
 export class Ears {
-  private pre: Float32Array[] = [];
+  private pre: Array<{ samples: Float32Array; foreign: boolean }> = [];
   private phrase: Float32Array[] = [];
   private open = false;
   private voiced = 0;
@@ -103,17 +112,16 @@ export class Ears {
   /** `own` — кусок объясняется тем, что играет из колонок. */
   frame(samples: Float32Array, speech: boolean, own = false): void {
     if (!this.open) {
-      this.pre.push(samples);
-      while (this.pre.length * FRAME_MS > PRE_ROLL_OVER_MS) this.pre.shift();
+      this.pre.push({ samples, foreign: speech && !own });
+      while (this.pre.length * FRAME_MS > PRE_ROLL_LEAKY_MS) this.pre.shift();
       this.voiced = !speech ? 0 : own ? Math.max(0, this.voiced - FRAME_MS / 2) : this.voiced + FRAME_MS;
       const tutor = this.d.tutor();
       if (this.voiced < (tutor.speaking ? HUSH_MS : START_MS)) return;
       this.open = true;
       this.overTutor = tutor.speaking;
       this.silence = 0;
-      // Слышны колонки — в запасе был бы голос репетитора.
-      const back = tutor.speaking && !this.d.leaky?.() ? PRE_ROLL_OVER_MS : PRE_ROLL_MS;
-      this.phrase = this.pre.slice(-Math.floor(back / FRAME_MS));
+      const back = !tutor.speaking ? PRE_ROLL_MS : this.d.leaky?.() ? this.foreignFor() : PRE_ROLL_OVER_MS;
+      this.phrase = this.pre.slice(-Math.floor(back / FRAME_MS)).map((p) => p.samples);
       this.pre = [];
       if (tutor.speaking) {
         this.hushed = true;
@@ -142,6 +150,13 @@ export class Ears {
     if (this.peek && this.peek.text !== null && this.silence >= this.patience(this.peek.text, this.peek.end)) this.finish();
   }
 
+  /** Сколько миллисекунд назад поверх колонок заговорил кто-то ещё. */
+  private foreignFor(): number {
+    let first = this.pre.length - 1;
+    for (let i = first; i >= 0 && (first - i) * FRAME_MS <= LEAKY_GAP_MS; i -= 1) if (this.pre[i]?.foreign) first = i;
+    return (this.pre.length - first + LEAD_FRAMES) * FRAME_MS;
+  }
+
   /** Брошенное распознавание освобождает очередь: иначе следующее ждёт его до двух секунд. */
   private forget(): void {
     if (this.peek?.text === null) this.peek.stale.abort();
@@ -158,7 +173,8 @@ export class Ears {
       if (end >= 0.6) return DONE_MS;
       return end < 0.25 ? THINKING_MS * 0.7 : UNSURE_MS;
     }
-    return looks === 'yes' ? DONE_MS * 1.25 : UNSURE_MS;
+    if (looks === 'yes') return DONE_MS * 1.25;
+    return /\p{Script=Hebrew}/u.test(text) ? HEBREW_MS : UNSURE_MS;
   }
 
   private look(): void {
@@ -186,7 +202,7 @@ export class Ears {
     if (!text) return true;
     if (matchVoiceControl(text) !== null) return false;
     if (!this.overTutor) return false;
-    if (this.d.isEcho(text) || (this.d.leaky?.() && this.wentOn < GOES_ON_MS)) return true;
+    if ((this.wentOn < ALONE_MS && this.d.isEcho(text)) || (this.d.leaky?.() && this.wentOn < GOES_ON_MS)) return true;
     return !this.d.tutor().asking && isBackchannel(text);
   }
 

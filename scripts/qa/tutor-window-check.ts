@@ -710,8 +710,24 @@ async function voice(): Promise<void> {
     check(`${name}: себя за ученика не принял`, ok && (await heard()).length <= beforeEcho + 1, (await heard()).slice(beforeEcho).join(' | '));
     await js(`window.__student.leak(0)`);
   }
-  await play(await spoken('Стоп.'));
-  await wait(2_000);
+  // Синтезатор ученика глотает одиночное слово в каждом пятом случае — тогда, как человек, повторяет.
+  let stopped = 0;
+  const misheard: string[] = [];
+  for (let i = 1; i <= 3 && !stopped; i += 1) {
+    await play(await spoken('Расскажи подробно, зачем нужна медиана.'));
+    await until('speaking', 20_000);
+    await wait(1_500);
+    const said = (await heard()).length;
+    const replies = answers();
+    await play(await spoken('Стоп.'));
+    await wait(4_000);
+    if ((await state()) !== 'speaking' && answers() === replies) stopped = i;
+    else {
+      misheard.push(...(await heard()).slice(said));
+      await turnOver();
+    }
+  }
+  check('на «стоп» замолчал и не ответил', stopped > 0, `с ${stopped}-го раза${misheard.length ? `, до того: ${misheard.join(' | ')}` : ''}`);
   console.log((await talk()).join('\n'));
   check('обычный ответ начинается в пределах 3 с', usualDelay() <= 3_000, `середина ${(usualDelay() / 1000).toFixed(1)} с`);
   mouth.dispose();

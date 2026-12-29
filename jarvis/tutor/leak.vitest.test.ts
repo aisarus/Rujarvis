@@ -50,6 +50,34 @@ describe('свой голос из колонок', () => {
     expect([0.2, 0.1, 0.05].map((mic) => leak.explains(mic, 0))).toEqual([false, false, false]);
     expect(leak.audible).toBe(false);
   });
+  it('ровный шум комнаты — не колонки', () => {
+    const leak = new Leak();
+    talk(200, 3).forEach((out, i) => leak.explains(0.006 * (1 + 0.05 * Math.sin(i)), out));
+    expect(leak.audible).toBe(false);
+  });
+  it('колонки поверх шума слышны', () => {
+    const leak = new Leak();
+    const tutor = talk(200, 3);
+    tutor.forEach((out, i) => leak.explains(Math.hypot(0.006, (tutor[i - 3] ?? 0) * 0.2), out));
+    expect(leak.audible).toBe(true);
+  });
+  it('колонки смолкли, детектор ещё договаривает — не ученик, а заговоривший тут же — ученик', () => {
+    const leak = new Leak();
+    for (const out of talk(200, 3)) leak.explains(0.0006 + out * 0.35, out);
+    const after = Array.from({ length: 12 }, () => leak.explains(0.0006, 0));
+    expect(after.every(Boolean)).toBe(true);
+    expect(leak.explains(0.03, 0)).toBe(false);
+  });
+  it('ученик перебил громко — громкость колонок от этого не выросла', () => {
+    const leak = new Leak();
+    const tutor = talk(260, 3);
+    const heard = (i: number): boolean => leak.explains(0.0006 + (tutor[i] ?? 0) * 0.3 + (i >= 200 && i < 240 ? 0.15 : 0), tutor[i] ?? 0);
+    for (let i = 0; i < 240; i += 1) heard(i);
+    leak.forget(40);
+    const before = leak.numbers;
+    for (let i = 240; i < 260; i += 1) heard(i);
+    expect(Number(/доля ([\d.]+)/u.exec(leak.numbers)?.[1]), before).toBeLessThan(0.36);
+  });
   it('эха нет вовсе — колонки не слышны', () => {
     const leak = new Leak();
     for (const out of talk(200, 3)) leak.explains(0.001, out);

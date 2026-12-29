@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
 
-import { LessonHearing } from './hearing';
+import { LessonHearing, RU_EN_EARS } from './hearing';
 
 class Fake extends EventEmitter {
   sent: Array<{ id?: number; stale?: number }> = [];
@@ -15,6 +15,7 @@ const room = () => {
   const workers: Fake[] = [];
   const log: string[] = [];
   const ears = new LessonHearing({
+    model: RU_EN_EARS,
     installRoot: '',
     log: (l) => log.push(l),
     start: () => {
@@ -35,8 +36,8 @@ describe('слух урока', () => {
     expect(workers[0]?.sent).toEqual([]);
     workers[0]?.emit('message', { ready: true });
     await tick();
-    workers[0]?.emit('message', { id: 1, text: 'Пять.' });
-    expect(await heard).toBe('Пять.');
+    workers[0]?.emit('message', { id: 1, said: { text: 'Пять.', sure: -0.1 } });
+    expect(await heard).toEqual({ text: 'Пять.', sure: -0.1 });
   });
 
   it('брошенная фраза освобождает очередь', async () => {
