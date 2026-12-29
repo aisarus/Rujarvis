@@ -277,7 +277,21 @@ export interface StartGpuWhisperOptions {
   log?(line: string): void;
   /** Подмена команды — только для проверок, где настоящего сервера нет. */
   command?: { file: string; args: string[] };
+  /** То же для второй попытки, без видеочипа. */
+  commandWithoutGpu?: { file: string; args: string[] };
 }
+
+/**
+ * Без CoreGraphics macOS может не отдать программе видеочип, а сборка
+ * conda-forge с ним не связана: сервер падает на первом же куске модели, будто
+ * кончилась память.
+ */
+export function serverEnv(platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  if (platform !== 'darwin') return process.env;
+  return { ...process.env, DYLD_INSERT_LIBRARIES: '/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics' };
+}
+
+class СерверВышел extends Error {}
 
 /**
  * Поднять сервер и дождаться, пока он ответит.
@@ -287,8 +301,20 @@ export interface StartGpuWhisperOptions {
  * журнала.
  */
 export async function startGpuWhisper(files: GpuWhisperFiles, options: StartGpuWhisperOptions): Promise<GpuWhisperServer> {
-  const команда = options.command ?? { file: files.server, args: serverArgs(files, options.port) };
+  const args = serverArgs(files, options.port);
+  const безЧипа = options.commandWithoutGpu ?? (process.platform === 'darwin' && !options.command ? { file: files.server, args: [...args, '--no-gpu'] } : null);
+  try {
+    return await запустить(options.command ?? { file: files.server, args }, files, options);
+  } catch (error) {
+    if (!безЧипа || !(error instanceof СерверВышел)) throw error;
+    options.log?.(`с видеочипом не поднялся, пробую на процессоре: ${error.message}`);
+    return await запустить(безЧипа, files, options);
+  }
+}
+
+async function запустить(команда: { file: string; args: string[] }, files: GpuWhisperFiles, options: StartGpuWhisperOptions): Promise<GpuWhisperServer> {
   const child = spawn(команда.file, команда.args, {
+    env: serverEnv(),
     // Папка модели: в аргументах только её имя (serverArgs). Библиотеки сервера
     // Windows ищет рядом с самим сервером, папка запуска им не мешает.
     cwd: options.command ? path.dirname(команда.file) : path.dirname(files.model),
@@ -329,7 +355,7 @@ export async function startGpuWhisper(files: GpuWhisperFiles, options: StartGpuW
   const срок = Date.now() + (options.readyMs ?? 60_000);
   while (Date.now() < срок) {
     if (ошибкаЗапуска) throw new Error(`сервер распознавания не запустился: ${(ошибкаЗапуска as Error).message}`);
-    if (вышел !== null) throw new Error(`сервер распознавания вышел с кодом ${вышел}: ${хвост.join(' | ')}`);
+    if (вышел !== null) throw new СерверВышел(`сервер распознавания вышел с кодом ${вышел}: ${хвост.join(' | ')}`);
     if (await options.isReady(endpoint)) {
       if (child.pid === undefined) throw new Error('сервер распознавания запущен без pid');
       готов = true;

@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { findGpuWhisper, findLectureModel, installLectureModel, LECTURE_MODELS, lectureModelFor, otherLectureModels, serverArgs, serverThreads, sha256, startGpuWhisper } from './gpuWhisper';
+import { findGpuWhisper, findLectureModel, installLectureModel, LECTURE_MODELS, lectureModelFor, otherLectureModels, serverArgs, serverEnv, serverThreads, sha256, startGpuWhisper } from './gpuWhisper';
 
 const папки: string[] = [];
 afterEach(async () => {
@@ -162,6 +162,33 @@ describe('запуск своего сервера', () => {
         },
       ),
     ).rejects.toThrow(/вышел с кодом 3.*no CUDA devices/u);
+  });
+
+  it('видеочип не завёлся — сервер поднимается на процессоре, и это видно в журнале', async () => {
+    const port = await свободныйПорт();
+    const журнал: string[] = [];
+    const сервер = await startGpuWhisper(
+      { server: process.execPath, model: 'не нужна' },
+      {
+        port,
+        isReady: отвечает,
+        readyMs: 15_000,
+        log: (строка) => журнал.push(строка),
+        command: { file: process.execPath, args: ['-e', "console.error('failed to allocate Metal buffer'); process.exit(134)"] },
+        commandWithoutGpu: { file: process.execPath, args: ['-e', `require('http').createServer((q, r) => r.end('ok')).listen(${port}, '127.0.0.1')`] },
+      },
+    );
+    try {
+      expect(await отвечает(сервер.endpoint)).toBe(true);
+      expect(журнал.some((с) => /на процессоре.*вышел с кодом 134/u.test(с))).toBe(true);
+    } finally {
+      сервер.stop();
+    }
+  });
+
+  it('CoreGraphics подключается только на маке', () => {
+    expect(serverEnv('darwin').DYLD_INSERT_LIBRARIES).toContain('CoreGraphics');
+    expect(serverEnv('win32')).toBe(process.env);
   });
 });
 
