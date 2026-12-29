@@ -15,7 +15,7 @@ import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
-import { app, type BrowserWindow } from 'electron';
+import { app, session, type BrowserWindow } from 'electron';
 
 import { closeTutor, configureTutor, showTutor, tutorRoomForCheck } from '../../app/tutor';
 import type { FromPage, ToPage } from '../../app/tutorContract';
@@ -48,11 +48,6 @@ app.on('window-all-closed', () => undefined);
 app.on('web-contents-created', (_event, contents) => {
   // Проверку гоняют и ночью: урок идёт, а колонки молчат.
   contents.setAudioMuted(true);
-  if (!process.argv.includes('--voice') && !arg('speak') && !arg('drive')) return;
-  // До скриптов страницы: на `dom-ready` урок успевал взять настоящий микрофон.
-  contents.debugger.attach();
-  void contents.debugger.sendCommand('Page.enable');
-  void contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_MICROPHONE });
 });
 
 /** Микрофон, в который говорит проверка: ровный шум комнаты, голос ученика и, по желанию, голос репетитора из колонок. */
@@ -97,6 +92,13 @@ const FAKE_MICROPHONE = `(() => {
     }),
   };
 })();`;
+
+/** До скриптов страницы: на `dom-ready` урок успевал взять настоящий микрофон. */
+function plugMicrophone(): void {
+  const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'jarvis-tutor-mic-')), 'mic.cjs');
+  writeFileSync(file, `require('electron').webFrame.executeJavaScript(${JSON.stringify(FAKE_MICROPHONE)});`);
+  session.defaultSession.registerPreloadScript({ type: 'frame', filePath: file });
+}
 
 function win(): BrowserWindow {
   const w = tutorWindow();
@@ -799,6 +801,7 @@ async function drive(): Promise<void> {
 
 void app.whenReady().then(async () => {
   try {
+    if (process.argv.includes('--voice') || arg('speak') || arg('drive')) plugMicrophone();
     const mode = process.argv.includes('--stage') ? stage : process.argv.includes('--solve') ? solve : process.argv.includes('--voice') ? voice : arg('speak') ? speak : arg('drive') ? drive : real;
     await mode();
   } catch (error) {
