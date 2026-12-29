@@ -481,7 +481,7 @@ function openPanel(...content: HTMLElement[]): void {
   const panel = $('panel');
   panel.replaceChildren(slip);
   panel.hidden = false;
-  slip.querySelector<HTMLElement>('.main, .pick')?.focus({ preventScroll: true });
+  (slip.querySelector<HTMLElement>('[aria-pressed="true"]') ?? slip.querySelector<HTMLElement>('.main, .pick'))?.focus({ preventScroll: true });
 }
 
 function closePanel(): void {
