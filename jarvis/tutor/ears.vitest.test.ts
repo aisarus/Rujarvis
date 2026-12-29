@@ -6,7 +6,7 @@ const FRAME = new Float32Array(EAR_FRAME);
 const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
 
 /** Прогнать по 32 мс: речь или тишина столько миллисекунд. */
-function room(texts: string[], tutor = { speaking: false, asking: false }, turnEnd?: () => Promise<number | null>) {
+function room(texts: string[], tutor = { speaking: false, asking: false }, turnEnd?: () => Promise<number | null>, leaky = false) {
   const log: string[] = [];
   let ms = 0;
   const ears = new Ears({
@@ -14,15 +14,16 @@ function room(texts: string[], tutor = { speaking: false, asking: false }, turnE
     turnEnd,
     tutor: () => tutor,
     isEcho: (t) => t.includes('эхо'),
+    leaky: () => leaky,
     onListening: () => undefined,
     onHush: () => log.push(`придержал ${ms}`),
     onFalseAlarm: () => log.push('показалось'),
     onPhrase: (text, i) => log.push(`${text}${i.interrupted ? ' (перебил)' : ''} @${Math.round(i.waitedMs)}`),
   });
-  const run = async (speech: boolean, length: number): Promise<void> => {
+  const run = async (speech: boolean, length: number, own = false): Promise<void> => {
     for (let t = 0; t < length; t += 32) {
       ms += 32;
-      ears.frame(FRAME, speech);
+      ears.frame(FRAME, speech, own);
       await tick();
     }
   };
@@ -84,6 +85,29 @@ describe('поверх репетитора', () => {
     await r.run(true, 300);
     await r.run(false, 700);
     expect(r.log.at(-1)).toBe('Да. (перебил) @608');
+  });
+  it('голос, который объясняется колонками, репетитора не придерживает', async () => {
+    const r = room([], speaking, undefined, true);
+    await r.run(true, 3_000, true);
+    expect(r.log).toEqual([]);
+  });
+  it('колонки слышны, и речь смолкла вместе с репетитором — это обрывок эха', async () => {
+    const r = room(['в 10 дел'], speaking, undefined, true);
+    await r.run(true, 450);
+    await r.run(false, 500);
+    expect(r.log).toEqual(['придержал 224', 'показалось']);
+  });
+  it('колонки слышны, но речь продолжается в тишине — это ученик', async () => {
+    const r = room(['Подожди, а почему делим?'], speaking, undefined, true);
+    await r.run(true, 1_200);
+    await r.run(false, 700);
+    expect(r.log.at(-1)).toBe('Подожди, а почему делим? (перебил) @608');
+  });
+  it('короткое «стоп» доходит и при слышных колонках', async () => {
+    const r = room(['Стоп.'], speaking, undefined, true);
+    await r.run(true, 350);
+    await r.run(false, 500);
+    expect(r.log.at(-1)).toBe('Стоп. (перебил) @288');
   });
   it('«стоп» — самым коротким путём', async () => {
     const r = room(['Стоп'], speaking);

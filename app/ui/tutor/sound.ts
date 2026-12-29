@@ -21,11 +21,15 @@ export class VoiceOut {
   private source: AudioBufferSourceNode | null = null;
   private hushed = false;
   private pausing: ReturnType<typeof setTimeout> | null = null;
+  private readonly tap = this.context.createMediaStreamDestination();
+  /** То же, что играет из колонок, — микрофону для сравнения. */
+  readonly playing = this.tap.stream;
 
   constructor() {
     this.meter.fftSize = 256;
     this.gain.connect(this.meter);
     this.meter.connect(this.context.destination);
+    this.gain.connect(this.tap);
   }
 
   /** Проиграть до конца или до обрыва. */
@@ -92,14 +96,16 @@ export class VoiceOut {
 
 const WORKLET = `
 class Frames extends AudioWorkletProcessor {
-  constructor() { super(); this.frame = new Float32Array(${FRAME}); this.at = 0; }
+  constructor() { super(); this.frame = new Float32Array(${FRAME}); this.at = 0; this.power = 0; }
   process(inputs) {
     const input = inputs[0] && inputs[0][0];
+    const playing = inputs[1] && inputs[1][0];
     if (!input) return true;
     for (let i = 0; i < input.length; i += 1) {
       this.frame[this.at] = input[i];
+      if (playing) this.power += playing[i] * playing[i];
       this.at += 1;
-      if (this.at === ${FRAME}) { this.port.postMessage(this.frame); this.frame = new Float32Array(${FRAME}); this.at = 0; }
+      if (this.at === ${FRAME}) { this.port.postMessage({ frame: this.frame, playing: Math.sqrt(this.power / ${FRAME}) }); this.frame = new Float32Array(${FRAME}); this.at = 0; this.power = 0; }
     }
     return true;
   }
@@ -117,7 +123,8 @@ export class Microphone {
   level = 0;
 
   constructor(
-    private readonly onFrame: (frame: Float32Array) => void,
+    private readonly playing: MediaStream,
+    private readonly onFrame: (frame: Float32Array, playing: number) => void,
     private readonly onState: (ok: boolean, why?: string) => void,
   ) {}
 
@@ -155,15 +162,16 @@ export class Microphone {
       const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
       await context.audioWorklet.addModule(url);
       URL.revokeObjectURL(url);
-      const node = new AudioWorkletNode(context, 'frames', { numberOfOutputs: 0 });
-      node.port.onmessage = (e: MessageEvent<Float32Array>) => {
+      const node = new AudioWorkletNode(context, 'frames', { numberOfInputs: 2, numberOfOutputs: 0 });
+      node.port.onmessage = ({ data }: MessageEvent<{ frame: Float32Array; playing: number }>) => {
         this.lastFrameAt = Date.now();
         let sum = 0;
-        for (const v of e.data) sum += v * v;
+        for (const v of data.frame) sum += v * v;
         this.level = Math.min(1, Math.sqrt(sum / FRAME) * 8);
-        this.onFrame(e.data);
+        this.onFrame(data.frame, data.playing);
       };
-      context.createMediaStreamSource(this.stream).connect(node);
+      context.createMediaStreamSource(this.stream).connect(node, 0, 0);
+      context.createMediaStreamSource(this.playing).connect(node, 0, 1);
       this.lastFrameAt = Date.now();
       if (!this.wanted) this.release();
       else this.onState(true);

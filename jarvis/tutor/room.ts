@@ -9,6 +9,7 @@
 import { matchVoiceControl } from '../voice/interrupts';
 import { EchoGuard } from '../voice/echo';
 import { Ears } from './ears';
+import { Leak, loudness } from './leak';
 import type { Lesson, StudentTurn } from './lesson';
 import { roomCommand, type RoomCommand } from './roomCommands';
 import type { SpeechDetector } from './vad';
@@ -64,6 +65,7 @@ export class Room {
   readonly delays: number[] = [];
   private readonly ears: Ears | null;
   private readonly echo = new EchoGuard({ windowMs: 25_000, keep: 6 });
+  private readonly leak = new Leak();
   private speaking = false;
   private asking = false;
   private paused = false;
@@ -97,6 +99,7 @@ export class Room {
             tutor: () => ({ speaking: this.speaking, asking: this.asking }),
             penBusy: () => this.penDown || this.now() - this.penAt < PEN_REST_MS,
             isEcho: (text) => this.echo.isOwnVoice(text),
+            leaky: () => this.leak.audible,
             onListening: (on) => d.send({ type: 'listening', on }),
             onHush: () => d.send({ type: 'hush' }),
             onFalseAlarm: () => d.send({ type: 'unhush' }),
@@ -213,10 +216,11 @@ export class Room {
 
   // ——— От страницы к уроку ———
 
-  /** Кусок микрофона: 512 отсчётов, 16 кГц. */
-  mic(frame: Float32Array): void {
+  /** Кусок микрофона: 512 отсчётов, 16 кГц; `playing` — громкость колонок в этот же миг. */
+  mic(frame: Float32Array, playing = 0): void {
+    const own = this.leak.explains(loudness(frame), playing);
     if (!this.ears || !this.d.detector || this.muted || this.quiet || this.closed) return;
-    this.ears.frame(frame, this.d.detector.speech(frame));
+    this.ears.frame(frame, this.d.detector.speech(frame), own);
   }
 
   setMuted(on: boolean): void {

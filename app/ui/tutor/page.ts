@@ -13,7 +13,7 @@ import { T } from './words';
 
 declare global {
   interface Window {
-    tutor: { send(message: FromPage): void; mic(frame: Float32Array): void; on(listener: (message: ToPage) => void): void };
+    tutor: { send(message: FromPage): void; mic(frame: Float32Array, playing: number): void; on(listener: (message: ToPage) => void): void };
   }
 }
 
@@ -98,7 +98,8 @@ window.addEventListener('pagehide', flushSheet);
 const ribbon = new Ribbon($('ribbon'), board, () => $<HTMLInputElement>('file').click());
 
 const mic = new Microphone(
-  (frame) => window.tutor.mic(frame),
+  voice.playing,
+  (frame, playing) => window.tutor.mic(frame, playing),
   (ok, why) => {
     if (ok) {
       if (notice.dataset.kind === 'mic') hideNotice();

@@ -10,7 +10,7 @@ import { APP_ROOT } from './root';
 export interface TutorWindowDeps {
   language: 'ru' | 'en';
   onMessage(message: FromPage): void;
-  onMic(frame: Float32Array): void;
+  onMic(frame: Float32Array, playing: number): void;
   onClosed(): void;
   /** Не показывать окно — для проверки без экрана. */
   hidden?: boolean;
@@ -27,8 +27,8 @@ function register(): void {
   ipcMain.on(TUTOR_CHANNEL, (event, message: FromPage) => {
     if (own(event) && message && typeof message.type === 'string') deps?.onMessage(message);
   });
-  ipcMain.on(`${TUTOR_CHANNEL}:mic`, (event, frame: unknown) => {
-    if (own(event) && frame instanceof Float32Array) deps?.onMic(frame);
+  ipcMain.on(`${TUTOR_CHANNEL}:mic`, (event, frame: unknown, playing: unknown) => {
+    if (own(event) && frame instanceof Float32Array) deps?.onMic(frame, typeof playing === 'number' ? playing : 0);
   });
 }
 

@@ -69,6 +69,8 @@ export interface TutorVoice {
   dispose(): void;
 }
 
+/** На трёх шагах Whisper не узнаёт 43% букв, на четырёх 6%, на двенадцати 5%: меньше четырёх нельзя. */
+const STEPS = { quick: 4, fine: 5 };
 const EDGE_START_S = 0.03;
 const EDGE_END_S = 0.2;
 const LOUDNESS = 0.085;
@@ -216,7 +218,7 @@ export class LiveVoice implements TutorVoice {
     try {
       return await new Promise<Speech>((resolve, reject) => {
         this.waiting.set(id, { resolve, reject, long: text.length > 30 });
-        worker.postMessage({ id, text, sid: (options.voice ?? 0) % LIVE_VOICE.speakers, speed: 1.05 * (options.speed ?? 1), steps: options.hurry ? (this.rough ? 3 : 4) : this.rough ? 4 : 6, lang: options.language });
+        worker.postMessage({ id, text, sid: (options.voice ?? 0) % LIVE_VOICE.speakers, speed: 1.05 * (options.speed ?? 1), steps: options.hurry || this.rough ? STEPS.quick : STEPS.fine, lang: options.language });
       });
     } catch (error) {
       if (error instanceof Error && error.message === 'брошено') throw error;

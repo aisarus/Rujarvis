@@ -128,7 +128,7 @@ class Desk {
       language: s.settings().language,
       hidden: s.hidden,
       onMessage: (m) => this.message(m),
-      onMic: (frame) => this.room?.mic(frame),
+      onMic: (frame, playing) => this.room?.mic(frame, playing),
       onClosed: () => this.close(),
     });
   }
@@ -550,5 +550,5 @@ function expected(lesson: Lesson | undefined, speech: SpeechLanguage): string {
   const task = lesson?.current();
   const about = [task?.translation ?? task?.text ?? lesson?.record.title ?? ''].join(' ').replace(/\s+/gu, ' ').slice(0, 160);
   if (speech === 'he') return about;
-  return speech === 'en' ? `Repeat. Slower. Give me a hint. I don't get it. ${about}` : `Повтори. Помедленнее. Дай подсказку. Не понял. ${about}`;
+  return speech === 'en' ? `Stop. Repeat. Slower. Give me a hint. I don't get it. ${about}` : `Стоп. Повтори. Помедленнее. Дай подсказку. Не понял. ${about}`;
 }

@@ -28,6 +28,10 @@ const DONE_MS = 480;
 const UNSURE_MS = 1_000;
 const THINKING_MS = 2_300;
 const MAX_PHRASE_MS = 60_000;
+/** Звук колонок в комнате затихает не сразу после паузы. */
+const ECHO_TAIL_MS = 260;
+/** Перебивающий говорит и дальше, а эхо смолкает вместе с репетитором. */
+const GOES_ON_MS = 160;
 
 export interface EarsDeps {
   transcribe(samples: Float32Array): Promise<string>;
@@ -36,6 +40,8 @@ export interface EarsDeps {
   /** Говорит ли сейчас репетитор и ждёт ли он ответа на последней своей фразе. */
   tutor(): { speaking: boolean; asking: boolean };
   isEcho(text: string): boolean;
+  /** Слышит ли микрофон колонки: подавление эха не справилось. */
+  leaky?(): boolean;
   onListening(on: boolean): void;
   onHush(): void;
   onFalseAlarm(): void;
@@ -79,6 +85,9 @@ export class Ears {
   /** Репетитор придержан, решаем — перебили его или показалось. */
   private hushed = false;
   private overTutor = false;
+  private hushedFor = 0;
+  /** Сколько речи слышно уже в тишине, когда репетитор придержан. */
+  private wentOn = 0;
   private peek: { version: number; text: string | null; end: number | null; voicedAt: number } | null = null;
   private version = 0;
 
@@ -88,11 +97,12 @@ export class Ears {
     return this.open;
   }
 
-  frame(samples: Float32Array, speech: boolean): void {
+  /** `own` — кусок объясняется тем, что играет из колонок. */
+  frame(samples: Float32Array, speech: boolean, own = false): void {
     if (!this.open) {
       this.pre.push(samples);
       while (this.pre.length * FRAME_MS > PRE_ROLL_MS) this.pre.shift();
-      this.voiced = speech ? this.voiced + FRAME_MS : 0;
+      this.voiced = !speech ? 0 : own ? Math.max(0, this.voiced - FRAME_MS / 2) : this.voiced + FRAME_MS;
       const tutor = this.d.tutor();
       if (this.voiced < (tutor.speaking ? HUSH_MS : START_MS)) return;
       this.open = true;
@@ -109,6 +119,10 @@ export class Ears {
     }
 
     this.phrase.push(samples);
+    if (this.hushed) {
+      this.hushedFor += FRAME_MS;
+      if (speech && this.hushedFor > ECHO_TAIL_MS) this.wentOn += FRAME_MS;
+    }
     if (speech) {
       this.voiced += FRAME_MS;
       this.silence = 0;
@@ -159,8 +173,9 @@ export class Ears {
   private isNothing(text: string): boolean {
     if (!text) return true;
     if (matchVoiceControl(text) !== null) return false;
-    if (this.overTutor && this.d.isEcho(text)) return true;
-    return this.overTutor && !this.d.tutor().asking && isBackchannel(text);
+    if (!this.overTutor) return false;
+    if (this.d.isEcho(text) || (this.d.leaky?.() && this.wentOn < GOES_ON_MS)) return true;
+    return !this.d.tutor().asking && isBackchannel(text);
   }
 
   private sound(): Float32Array {
@@ -174,6 +189,7 @@ export class Ears {
     const samples = this.phrase.length * EAR_FRAME;
     const { hushed, overTutor, silence } = this;
     const audio = text === null ? this.sound() : null;
+    const nothing = text !== null && this.isNothing(text);
     this.reset();
     if (audio) {
       // Фраза упёрлась в предел раньше тишины: распознаётся как есть.
@@ -185,8 +201,7 @@ export class Ears {
       }, () => hushed && this.d.onFalseAlarm());
       return;
     }
-    const nothing = !text || (matchVoiceControl(text) === null && overTutor && (this.d.isEcho(text) || (!this.d.tutor().asking && isBackchannel(text))));
-    if (nothing) {
+    if (nothing || !text) {
       if (hushed) this.d.onFalseAlarm();
       return;
     }
@@ -198,6 +213,8 @@ export class Ears {
     this.open = false;
     this.hushed = false;
     this.overTutor = false;
+    this.hushedFor = 0;
+    this.wentOn = 0;
     this.voiced = 0;
     this.silence = 0;
     this.phrase = [];
