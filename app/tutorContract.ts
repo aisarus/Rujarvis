@@ -43,7 +43,10 @@ export type ToPage =
   | { type: 'choice'; view: ChoiceView }
   | { type: 'notice'; text: string; progress?: number }
   | { type: 'hearing'; state: Hearing; why?: string }
-  | { type: 'snapshot'; id: number };
+  | { type: 'snapshot'; id: number }
+  /** Окно выбора голоса; `note` — чего от выбора не ждать. */
+  | { type: 'voices'; now: number; note?: string }
+  | { type: 'sample'; n: number; samples: Float32Array; sampleRate: number };
 
 export type FromPage =
   | { type: 'ready' }
@@ -60,6 +63,8 @@ export type FromPage =
   | { type: 'choose'; task: string; index: number }
   | { type: 'command'; command: RoomCommand }
   | { type: 'mute'; on: boolean }
+  | { type: 'voices'; open: boolean }
+  | { type: 'voice'; n: number }
   | { type: 'retry' }
   | { type: 'study' }
   | { type: 'close' }

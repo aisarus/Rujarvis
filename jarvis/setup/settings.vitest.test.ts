@@ -16,6 +16,13 @@ describe('вариант установки', () => {
   });
 });
 
+describe('голос репетитора', () => {
+  it('выбранный держится, неизвестный — первый', () => {
+    expect(normaliseSettings({ tutorVoice: 7 }).tutorVoice).toBe(7);
+    for (const tutorVoice of [undefined, 10, -1, 1.5, 'Лев', '__proto__', 'length', null]) expect(normaliseSettings({ tutorVoice }).tutorVoice).toBe(0);
+  });
+});
+
 describe('язык конспектов', () => {
   it('не выбран — идёт за языком интерфейса', () => {
     // Старые настройки поля не знают: конспект у них писался на языке интерфейса.

@@ -36,6 +36,7 @@ export interface StudyWindowDeps {
   recording?(on: boolean): void;
   /** Открыть урок с репетитором: по теме или, без неё, по курсу. */
   tutor?(course: string, topic: string): void;
+  tutorAvailable?(): boolean;
   language(): 'ru' | 'en';
   /** Не показывать окно — для проверки без экрана и без фокуса. */
   hidden?: boolean;
@@ -90,7 +91,7 @@ function зарегистрировать(): void {
   if (registered) return;
   registered = true;
   обработать('today', () => ({ today: служба().today(), preparing: deps?.preparing() ?? [] }));
-  обработать('course', (name) => ({ ...служба().course(строка(name)), failures: deps?.failures?.() ?? {} }));
+  обработать('course', (name) => ({ ...служба().course(строка(name)), failures: deps?.failures?.() ?? {}, tutor: deps?.tutorAvailable?.() ?? false }));
   обработать('quizStart', (scope) => {
     const s = (scope ?? {}) as { course?: unknown; lecture?: unknown; topic?: unknown };
     return служба().startQuiz({

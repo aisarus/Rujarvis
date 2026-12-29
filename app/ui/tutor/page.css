@@ -44,6 +44,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .clock { color: var(--dim); font-variant-numeric: tabular-nums; font-size: 13.5px; }
 .quiet-button { color: var(--cream-2); font-size: 13.5px; padding: 6px 11px; border-radius: 7px; border: 1px solid var(--edge); white-space: nowrap; }
 .quiet-button:hover { border-color: var(--dim); color: var(--cream); }
+.quiet-button:disabled { opacity: .45; cursor: default; }
+#voice { margin-inline-end: -12px; }
 
 /* ——— Стол ——— */
 .desk { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) clamp(230px, 25vw, 320px); min-height: 0; padding: 0 0 0 14px; }
@@ -226,6 +228,10 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .ask { height: 38px; padding: 0 13px; border-radius: 8px; border: 1px solid var(--edge); font-size: 14px; white-space: nowrap; }
 .ask:hover { background: var(--edge); }
 .ask.lit { background: var(--lamp); border-color: var(--lamp); color: #2a1c02; font-weight: 600; }
+.stop::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-inline-end: 8px; border-radius: 2px; background: currentColor; }
+.stop:not(:disabled) { border-color: var(--lamp); color: var(--lamp-soft); }
+.stop:disabled { opacity: .4; cursor: default; }
+.stop:disabled:hover { background: none; }
 .mic { position: relative; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--edge); }
 .mic svg { position: relative; width: 22px; fill: none; stroke: var(--cream); stroke-width: 1.8; stroke-linecap: round; }
 .mic rect { fill: var(--cream); stroke: none; }
@@ -248,6 +254,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .slip .choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
 .slip .pick { text-align: start; padding: 10px 13px; background: #fff; border: 1.5px solid #ccd4e6; border-radius: 7px; display: grid; gap: 2px; align-content: start; }
 .slip .pick:hover { border-color: var(--blue); }
+.slip .pick[aria-pressed="true"] { border-color: var(--blue); box-shadow: inset 0 0 0 1.5px var(--blue); }
+.slip .choices.voices { grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); }
 .slip .pick small { color: #5b6478; font-size: 12.5px; }
 .slip .pick.weak small { color: var(--red); }
 .slip details { background: rgba(255, 255, 255, .7); border: 1.5px solid #ccd4e6; border-radius: 7px; margin-bottom: 8px; }
@@ -281,6 +289,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
   .room { grid-template-rows: 44px minmax(0, 1fr) auto; }
   .strip { gap: 10px; padding: 0 10px 0 6px; }
   .subject span, .clock { display: none; }
+  #voice { margin-inline-end: 0; }
   .desk { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; padding: 0; }
   .ribbon { border-radius: 0; }
   .side { padding: 6px 14px 8px; height: 74px; }

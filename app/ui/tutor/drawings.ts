@@ -318,7 +318,8 @@ export function drawSign(verdict: Verdict, scale = 1): SVGSVGElement {
 /** Фигура ученика — той же рукой, что и рисунки репетитора. Невидимая толстая обводка ловит мышь. */
 export function drawShape(t: Extract<SheetThing, { kind: 'shape' }>): SVGSVGElement {
   const [w, h] = [Math.abs(t.w), Math.abs(t.h)];
-  const el = svg(w, h);
+  // Нулевая сторона — у ровной линии — выключает рисование всего SVG.
+  const el = svg(Math.max(1, w), Math.max(1, h));
   el.classList.add('shape');
   const r = rough.svg(el);
   const seed = ([...t.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 2_147_483_647, 7) || 1) as number;

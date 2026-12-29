@@ -14,9 +14,11 @@ import { Leak, loudness } from './leak';
 import type { Lesson, StudentTurn } from './lesson';
 import { isOpener, OPENERS } from './openers';
 import { roomCommand, type RoomCommand } from './roomCommands';
+import { voiceChanged } from './prompt';
 import type { SpeechDetector } from './vad';
 import type { RoomEvent, SheetArea, SheetChange, SheetLook, SpeechLanguage } from './types';
 import { headAndTail, joined, speechRuns, withoutStress, type Speech, type TutorVoice } from './voice';
+import { isFemaleVoice } from './voiceNames';
 
 export type RoomMessage =
   | RoomEvent
@@ -29,6 +31,8 @@ export type RoomMessage =
   | { type: 'hush' }
   | { type: 'unhush' }
   | { type: 'cut' }
+  /** Голос сменился: ещё не звучавшее придёт заново. */
+  | { type: 'recast' }
   | { type: 'listening'; on: boolean }
   /** `command` — слово управления комнатой: думать над ним репетитор не будет. */
   | { type: 'heard'; text: string; command?: boolean }
@@ -38,6 +42,8 @@ export type RoomMessage =
 export interface RoomDeps {
   lesson(emit: (event: RoomEvent) => void): Lesson;
   voice: TutorVoice | null;
+  /** Место в `TUTOR_VOICES`. */
+  voiceNumber?: number;
   language: SpeechLanguage;
   /** 16 кГц → текст. */
   transcribe?(samples: Float32Array, stale?: AbortSignal): Promise<string>;
@@ -86,7 +92,14 @@ export class Room {
   private asking = false;
   private paused = false;
   private pace = 2;
-  private voiceNumber = 0;
+  private voiceNumber: number;
+  /** Которым по счёту голосом озвучено: после смены прежние записи не нужны. */
+  private cast = 0;
+  /** Строки хода, которые уже начали звучать. */
+  private begun = new Set<number>();
+  /** Выбирают голос: урок замер, пробы голосов — не реплики ученика. */
+  private choosing = false;
+  private pausedByChoice = false;
   private inkDirty = false;
   private penAt = 0;
   private penDown = false;
@@ -114,6 +127,7 @@ export class Room {
   private murmurTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly d: RoomDeps) {
+    this.voiceNumber = d.voiceNumber ?? 0;
     this.lesson = d.lesson((event) => this.event(event));
     this.toLearn = this.allToLearn();
     const { transcribe, detector } = d;
@@ -161,19 +175,13 @@ export class Room {
 
   private event(event: RoomEvent): void {
     if (this.closed) return;
-    if (event.type === 'thinking' && event.turn !== this.turn) {
-      this.turn = event.turn;
-      this.lastTurn = [];
-    }
+    if (event.type === 'thinking') this.newTurn(event.turn);
     if (event.type !== 'say') {
       this.d.send(event);
       if (event.type === 'end-of-turn') void this.learn();
       return;
     }
-    if (event.turn !== this.turn) {
-      this.turn = event.turn;
-      this.lastTurn = [];
-    }
+    this.newTurn(event.turn);
     this.lastTurn.push({ n: event.n, text: event.text });
     if (this.lastTurn.length === 1) {
       this.stage('написано');
@@ -182,6 +190,13 @@ export class Room {
     }
     this.d.send({ ...event, text: withoutStress(event.text) });
     void this.speak(event.turn, event.n, event.text);
+  }
+
+  private newTurn(turn: number): void {
+    if (turn === this.turn) return;
+    this.turn = turn;
+    this.lastTurn = [];
+    this.begun.clear();
   }
 
   private allToLearn(): string[] {
@@ -221,6 +236,8 @@ export class Room {
 
   private async speak(turn: number, n: number, text: string): Promise<void> {
     const { voice } = this.d;
+    const { cast } = this;
+    const stale = (): boolean => this.closed || turn !== this.turn || (cast !== this.cast && !this.begun.has(n));
     const silent = (): void => {
       this.voiced = turn;
       this.d.send({ type: 'silent', turn, n });
@@ -244,7 +261,7 @@ export class Room {
       for (const [i, run] of runs.entries()) {
         try {
           const part = await (spoken[i] as Promise<Speech>);
-          if (this.closed || turn !== this.turn) return;
+          if (stale()) return;
           if (!soon) {
             parts.push(part);
             continue;
@@ -260,16 +277,16 @@ export class Room {
           this.d.send({ type: 'audio', turn, n, ...part, share: run.text.length / text.length, more: i < runs.length - 1 });
         } catch (error) {
           // Термин на иврите сказать нечем — фраза вокруг него всё равно звучит.
-          if (run.language !== 'he' || runs.length === 1 || turn !== this.turn) throw error;
+          if (run.language !== 'he' || runs.length === 1 || stale()) throw error;
           if (sent && i === runs.length - 1) silent();
         }
       }
-      if (this.closed || turn !== this.turn || sent) return;
+      if (stale() || sent) return;
       const sound = joined(parts);
       if (sound) this.d.send({ type: 'audio', turn, n, ...sound });
       else silent();
     } catch (error) {
-      if (this.closed || turn !== this.turn) return;
+      if (stale()) return;
       this.d.log?.(`фраза не озвучилась: ${error instanceof Error ? error.message : String(error)}`);
       silent();
     }
@@ -296,7 +313,7 @@ export class Room {
     const own = this.leak.explains(loudness(frame), playing);
     this.sounding = playing > SOUND;
     if (this.sounding) this.soundedAt = this.now();
-    if (!this.ears || !this.d.detector || this.muted || this.quiet || this.closed) return;
+    if (!this.ears || !this.d.detector || this.muted || this.quiet || this.choosing || this.closed) return;
     this.ears.frame(frame, this.d.detector.speech(frame), own);
   }
 
@@ -305,11 +322,37 @@ export class Room {
     if (on) this.ears?.reset();
   }
 
+  /** Окно выбора голоса открыто: урок ждёт. Закрыто — идёт с того же места. */
+  setChoosing(on: boolean): void {
+    if (this.choosing === on) return;
+    this.choosing = on;
+    if (on) {
+      this.ears?.reset();
+      this.pausedByChoice = !this.paused;
+      this.pause(true);
+      return;
+    }
+    if (this.pausedByChoice) this.pause(false);
+    void this.learn();
+  }
+
+  get canChangeVoice(): boolean {
+    return this.d.voice?.keeps === true;
+  }
+
+  async sample(n: number, text: string, language: SpeechLanguage): Promise<Speech | null> {
+    return this.d.voice && this.canChangeVoice && !this.quiet ? this.d.voice.say(text, { language, voice: n, keep: true, next: true }) : null;
+  }
+
   setVoice(n: number): void {
     if (n === this.voiceNumber) return;
+    if (isFemaleVoice(n) !== isFemaleVoice(this.voiceNumber)) this.lesson.tell(voiceChanged(isFemaleVoice(n)));
     this.voiceNumber = n;
     this.murmurs = [];
     this.toLearn = this.allToLearn();
+    this.cast += 1;
+    this.d.send({ type: 'recast' });
+    for (const l of this.lastTurn) if (!this.begun.has(l.n)) void this.speak(this.turn, l.n, l.text);
   }
 
   /** Страница дошла до строки ленты. */
@@ -324,6 +367,7 @@ export class Room {
     }
     this.lesson.played(turn, n, y, box);
     if (kind !== 'say') return;
+    if (turn === this.turn) this.begun.add(n);
     const line = this.lastTurn.find((l) => l.n === n);
     if (line && turn === this.turn) {
       this.echo.spoke(withoutStress(line.text));

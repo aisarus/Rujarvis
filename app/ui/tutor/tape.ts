@@ -40,6 +40,7 @@ export class Tape {
   private hushed = false;
   /** «Так…» на случай, если фразе ещё ждать голоса. */
   private asideNow: { entry: SayEntry; clip: Clip } | null = null;
+  private sounding: string | null = null;
   private quietTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -84,8 +85,15 @@ export class Tape {
     this.events.over();
   }
 
+  /** Голос сменился: записи того, что ещё не звучало, придут заново. */
+  recast(): void {
+    this.asideNow = null;
+    for (const id of [...this.clips.keys()]) if (id !== this.sounding) this.clips.delete(id);
+  }
+
   setHushed(on: boolean): void {
     this.hushed = on;
+    this.arrived?.();
   }
 
   cut(): void {
@@ -94,6 +102,7 @@ export class Tape {
     this.queue = [];
     this.clips.clear();
     this.asideNow = null;
+    this.sounding = null;
     this.pen = Promise.resolve();
     this.hushed = false;
     this.arrived?.();
@@ -131,9 +140,9 @@ export class Tape {
 
   private async say(entry: SayEntry, alive: () => boolean): Promise<void> {
     const id = key(entry.turn, entry.n);
-    while (alive() && !this.clips.has(id)) {
-      const aside = this.asideNow;
-      this.asideNow = null;
+    while (alive() && (this.hushed || !this.clips.has(id))) {
+      const aside = this.hushed ? null : this.asideNow;
+      if (aside) this.asideNow = null;
       if (aside) {
         this.clip(aside.entry.turn, aside.entry.n, aside.clip);
         await this.say(aside.entry, alive);
@@ -141,6 +150,7 @@ export class Tape {
     }
     if (!alive()) return;
     this.asideNow = null;
+    this.sounding = id;
     const sound = this.clips.get(id) ?? { parts: [], whole: true };
     const [first] = sound.parts as Array<Clip & { share?: number }>;
     this.speaking(true);

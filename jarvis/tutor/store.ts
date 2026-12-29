@@ -5,7 +5,7 @@
  * полуслове, продолжается с того же места.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import type { LessonPlan, LessonRecord } from './types';
@@ -28,6 +28,12 @@ export class LessonStore {
     const temporary = `${file}.${process.pid}.tmp`;
     writeFileSync(temporary, JSON.stringify(record), 'utf8');
     renameSync(temporary, file);
+  }
+
+  /** Окно открыли и сразу закрыли: ученик не сказал и не написал ничего. */
+  dropIfEmpty(record: LessonRecord): void {
+    if (record.turns.some((t) => t.who === 'student') || record.tasks.some((t) => t.attempts.length > 0) || record.pages.some((p) => p.ink.length > 0 || (p.things?.length ?? 0) > 0)) return;
+    rmSync(this.file(record.id), { force: true });
   }
 
   load(id: string): LessonRecord | null {

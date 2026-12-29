@@ -243,10 +243,12 @@ export function setStudyHearing(transcribe: Слух | null, onRecording: ((on: 
 }
 
 let приУроке: ((course: string, topic: string) => void) | null = null;
+let естьРепетитор = (): boolean => false;
 
 /** Кнопка «Урок» в окне учёбы. Даёт `tutor.ts`: он сам берёт отсюда курсы. */
-export function onStudyLesson(open: (course: string, topic: string) => void): void {
+export function onStudyLesson(open: (course: string, topic: string) => void, available: () => boolean): void {
   приУроке = open;
+  естьРепетитор = available;
 }
 
 export function showStudy(): void {
@@ -263,6 +265,7 @@ export function showStudy(): void {
     },
     recording: (on) => приЗаписи?.(on),
     tutor: (course, topic) => приУроке?.(course, topic),
+    tutorAvailable: () => естьРепетитор(),
     // У варианта «только конспекты» слуха нет: кнопка «Голосом» записала бы
     // ответ, который некому расшифровать.
     hearing: () => слух !== null,

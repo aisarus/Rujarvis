@@ -29,8 +29,6 @@ export const LIVE_VOICE = {
   url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${PACK}.tar.bz2`,
   bytes: 128_774_318,
   sha256: '82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427',
-  /** Голосов в модели; номера — как в `voice.bin`. */
-  speakers: 10,
 } as const;
 
 const FILES = { durationPredictor: 'duration_predictor.int8.onnx', textEncoder: 'text_encoder.int8.onnx', vectorEstimator: 'vector_estimator.int8.onnx', vocoder: 'vocoder.int8.onnx', ttsJson: 'tts.json', unicodeIndexer: 'unicode_indexer.bin', voiceStyle: 'voice.bin' };
@@ -64,13 +62,15 @@ export interface SayOptions {
   /** Первая фраза ответа: важнее успеть, чем отшлифовать. */
   hurry?: boolean;
   voice?: number;
+  /** Раньше всего, что уже ждёт голоса. */
+  next?: boolean;
   /** Сохранить запись: понадобится ещё не раз. */
   keep?: boolean;
 }
 
 export interface TutorVoice {
   say(text: string, options: SayOptions): Promise<Speech>;
-  /** Умеет хранить записи: частые начала фраз стоит озвучить заранее. */
+  /** Умеет хранить записи и говорить разными голосами: частые начала фраз стоит озвучить заранее. */
   readonly keeps?: boolean;
   /** Бросить всё, что ещё не прозвучало: ученик заговорил. */
   drop(): void;
@@ -140,7 +140,7 @@ function next() {
 }
 port.on((m) => {
   if (m.floor) { floor = m.floor; return; }
-  queue.push(m);
+  if (m.next) queue.unshift(m); else queue.push(m);
   if (!busy) { busy = true; setImmediate(next); }
 });
 `;
@@ -236,7 +236,7 @@ export class LiveVoice implements TutorVoice {
     try {
       const speech = await new Promise<Speech>((resolve, reject) => {
         this.waiting.set(id, { resolve, reject, long: text.length > 30, first: options.hurry === true, since: Date.now() });
-        engine.post({ id, text, sid: (options.voice ?? 0) % LIVE_VOICE.speakers, speed: 1.05 * (options.speed ?? 1), steps: options.hurry || this.rough ? STEPS.quick : STEPS.fine, lang: options.language });
+        engine.post({ id, next: options.next, text, sid: options.voice ?? 0, speed: 1.05 * (options.speed ?? 1), steps: options.hurry || this.rough ? STEPS.quick : STEPS.fine, lang: options.language });
       });
       if (options.keep) this.remember(file, speech);
       return speech;

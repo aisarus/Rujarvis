@@ -7,6 +7,7 @@
  * текстом, закрытие посреди урока и возврат. `--solve` — решения на листе,
  * пером и надписью, верные и неверные. `--voice` — ученик говорит в микрофон
  * окна голосом Piper: ответы, перебивание, кашель, голос репетитора из колонок.
+ * `--voices` — «Стоп» кнопкой и смена голоса посреди рассказа.
  * `--speak=he|en` — разговор на языке, где ученик переспрашивает по-русски.
  */
 
@@ -107,6 +108,9 @@ function win(): BrowserWindow {
 }
 
 async function shot(name: string): Promise<void> {
+  // Спрятанное окно отдаёт прошлый кадр, а новый рисует только после просьбы.
+  await win().webContents.capturePage(undefined, { stayHidden: true });
+  await wait(150);
   const image = await win().webContents.capturePage(undefined, { stayHidden: true });
   writeFileSync(path.join(shots, `${name}.png`), image.toPNG());
 }
@@ -340,9 +344,10 @@ async function tools(got: FromPage[], send: (m: ToPage) => void): Promise<void> 
   await tool('Заштриховать');
   await tool('Линии и фигуры');
   await tool('Стрелка');
-  await draw([[470, 120], [500, 122], [550, 125]]);
+  await draw([[470, 120], [500, 120], [550, 120]]);
   await wait(500);
   check('фигуры встали', things().filter((t) => t.kind === 'shape').length === 2 && things().some((t) => t.kind === 'shape' && t.fill));
+  check('ровная стрелка видна', things().some((t) => t.kind === 'shape' && t.h === 0) && (await js<boolean>(`[...document.querySelectorAll('.shape-thing svg')].every((s) => s.viewBox.baseVal.width > 0 && s.viewBox.baseVal.height > 0)`)));
 
   await tool('Вставить таблицу');
   await wait(60);
@@ -433,6 +438,18 @@ async function tools(got: FromPage[], send: (m: ToPage) => void): Promise<void> 
   await wait(900);
   await shot('t6-после-возврата');
   check('после возврата всё на месте', (await js<number>(`document.querySelectorAll('.thing').length`)) === before && (await js<boolean>(`document.querySelector('.image-thing img').naturalWidth > 100`)));
+
+  send({ type: 'hearing', state: 'ready' });
+  await wait(100);
+  await press('#voice');
+  check('«Голос» просит выбор', got.some((m) => m.type === 'voices' && m.open));
+  send({ type: 'voices', now: 6 });
+  await wait(300);
+  await shot('t7-голоса');
+  await js(`[...document.querySelectorAll('.voices .pick')].find((b) => b.innerText.startsWith('Вера')).click()`);
+  check('нажатый голос отмечен и отправлен', got.some((m) => m.type === 'voice' && m.n === 0) && (await js<string>(`[...document.querySelectorAll('.voices [aria-pressed="true"]')].map((b) => b.innerText.split('\\n')[0]).join()`)) === 'Вера');
+  await press('.slip .main');
+  check('«Готово» возвращает урок', got.some((m) => m.type === 'voices' && !m.open) && (await js<boolean>(`document.getElementById('panel').hidden`)));
 }
 
 // ——— Настоящий урок ———
@@ -457,10 +474,11 @@ async function live(): Promise<Live | null> {
   }
   const copy = mkdtempSync(path.join(os.tmpdir(), 'jarvis-tutor-copy-'));
   cpSync(source, path.join(copy, 'study'), { recursive: true });
-  const settings = new SettingsStore(home.settings).get();
+  let settings = new SettingsStore(home.settings).get();
   const lines: string[] = [];
   configureTutor({
     settings: () => settings,
+    save: (patch) => (settings = { ...settings, ...patch }),
     paths: { ...home, data: copy, ...(arg('voices') ? { voiceModels: arg('voices') as string } : {}) },
     sources: () => ({ store: new StudyStore(path.join(copy, 'study')), vaultRoot: copy, notes: 'ru' }),
     hidden: true,
@@ -533,6 +551,83 @@ async function real(): Promise<void> {
   check('тот же урок', tutorRoomForCheck()?.lesson.record.id === id);
   await shot('r3-возврат');
   console.log((await talk()).slice(-4).join('\n'));
+  await it.done();
+}
+
+/** «Стоп» кнопкой и смена голоса посреди рассказа. Чей голос звучит, видно по высоте тона. */
+async function voices(): Promise<void> {
+  const it = await live();
+  if (!it) return;
+  showTutor({ kind: 'said', subject: arg('course') ?? 'статистикой' });
+  await wait(300);
+  await js(`(() => {
+    window.__played = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      const rate = this.buffer.sampleRate, x = this.buffer.getChannelData(0), tones = [], size = Math.round(rate * 0.064);
+      for (let at = 0; at + size < x.length; at += size) {
+        let power = 0, best = 0, lag = 0;
+        for (let i = 0; i < size; i += 1) power += x[at + i] ** 2;
+        if (power / size < 0.002) continue;
+        for (let l = Math.round(rate / 400); l < rate / 70; l += 2) {
+          let c = 0;
+          for (let i = 0; i + l < size; i += 2) c += x[at + i] * x[at + i + l];
+          c /= size - l;
+          if (c > best) { best = c; lag = l; }
+        }
+        if (lag && best > (0.25 * power) / size) tones.push(rate / lag);
+      }
+      tones.sort((a, b) => a - b);
+      window.__played.push({ hz: Math.round(tones[tones.length >> 1] || 0), s: +(x.length / rate).toFixed(1) });
+      return start.apply(this, args);
+    };
+  })()`);
+  const played = (): Promise<Array<{ hz: number; s: number }>> => js('window.__played');
+  const until = async (state: string, limit: number): Promise<number | null> => {
+    for (const from = Date.now(); Date.now() - from < limit; await wait(25)) if ((await it.state()) === state) return Date.now() - from;
+    return null;
+  };
+  const press = (id: string): Promise<void> => js(`document.getElementById('${id}').click()`);
+  check('репетитор начал', await it.turnOver(120_000));
+  const female = (await played()).filter((p) => p.s > 0.8);
+  check('начал женским голосом', female.length > 0 && female.every((p) => p.hz > 145), JSON.stringify(female));
+
+  await it.type('Расскажи подробно, зачем вообще нужна эта тема, в нескольких фразах');
+  await until('speaking', 30_000);
+  await wait(1_500);
+  await shot('v1-говорит');
+  await press('stop');
+  const quiet = await until('listening', 5_000);
+  const after = (await played()).length;
+  await wait(3_000);
+  check('кнопка «Стоп» замолкает сразу', quiet !== null && quiet < 400 && (await played()).length === after, `${quiet} мс`);
+
+  await it.type('Продолжай, расскажи ещё три-четыре вещи про это подряд');
+  await until('speaking', 30_000);
+  await wait(1_200);
+  await press('voice');
+  await wait(400);
+  await shot('v2-выбор');
+  const lessonHeard = (await played()).length;
+  await wait(1_500);
+  check('пока выбирают, урок молчит', (await played()).length === lessonHeard && (await it.state()) === 'paused');
+  for (const [name, low] of [['Борис', true], ['Соня', false], ['Илья', true]] as const) {
+    const before = (await played()).length;
+    const pressed = Date.now();
+    await js(`[...document.querySelectorAll('.voices .pick')].find((b) => b.innerText.startsWith('${name}')).click()`);
+    for (let i = 0; i < 400 && (await played()).length === before; i += 1) await wait(25);
+    const sample = (await played())[before];
+    check(`${name} представился`, sample !== undefined && sample.hz > 0 && sample.hz < 150 === low, `${JSON.stringify(sample)}, через ${Date.now() - pressed} мс`);
+    await wait(400);
+  }
+  const trials = (await played()).length;
+  await js(`document.querySelector('.slip .main').click()`);
+  await it.turnOver();
+  const rest = (await played()).slice(trials).filter((p) => p.s > 0.8);
+  check('дальше тот же рассказ новым голосом', rest.length > 0 && rest.slice(1).every((p) => p.hz < 160), JSON.stringify(rest));
+  await it.type('Ты сам это понял или тебе рассказали? Ответь о себе одной фразой');
+  await it.turnOver();
+  console.log((await it.talk()).slice(-9).join('\n'));
   await it.done();
 }
 
@@ -875,7 +970,7 @@ async function drive(): Promise<void> {
 void app.whenReady().then(async () => {
   try {
     if (process.argv.includes('--voice') || arg('speak') || arg('drive')) plugMicrophone();
-    const mode = process.argv.includes('--stage') ? stage : process.argv.includes('--solve') ? solve : process.argv.includes('--voice') ? voice : arg('speak') ? speak : arg('drive') ? drive : real;
+    const mode = process.argv.includes('--stage') ? stage : process.argv.includes('--solve') ? solve : process.argv.includes('--voices') ? voices : process.argv.includes('--voice') ? voice : arg('speak') ? speak : arg('drive') ? drive : real;
     await mode();
   } catch (error) {
     check('проверка дошла до конца', false, error instanceof Error ? (error.stack ?? error.message) : String(error));

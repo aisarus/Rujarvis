@@ -13,6 +13,12 @@ import type { LanguageLevel, SpeechLanguage } from './types';
 
 const SPEECH: Record<SpeechLanguage, string> = { ru: 'по-русски', en: 'по-английски', he: 'на иврите' };
 
+const selfAs = (female: boolean): string => (female ? 'в женском роде: «я обвела», «я рада»' : 'в мужском роде: «я обвёл», «я рад»');
+export const voiceChanged = (female: boolean): string => `[Ученик сменил твой голос. О себе говори ${selfAs(female)}.]`;
+
+/** Голос иврита один, женский; остальные выбирает ученик. */
+const ownGender = (female: boolean): string => `О себе говори ${selfAs(female)}, на иврите — всегда в женском.`;
+
 const FORMAT = `КАК УСТРОЕН ТВОЙ ОТВЕТ
 Ответ проигрывается построчно, по порядку. Обычная строка звучит голосом. Строка, которая начинается с @, это действие на доске: оно появляется в тот миг, когда начинает звучать следующая за ним фраза. Поэтому ставь действие прямо ПЕРЕД фразой, которая о нём говорит, и говори о том, что рисуешь.
 Ответ начинается с короткой фразы, а не с действия: пока ты пишешь, ученик сидит в тишине. Пиши её сразу, без предварительных размышлений: счёт проверит программа, а мысль додумаешь по ходу речи. Раньше неё стоят только @answer и @grade.
@@ -87,7 +93,7 @@ const CHARACTER = `КТО ТЫ
 /** Последней строкой: в начале наставления та же просьба почти не действует, а первая фраза приходит на полсекунды раньше. */
 const AT_ONCE = 'Отвечай сразу, без предварительного обдумывания: ученик ждёт голоса. Первой строкой — короткая живая фраза, думай уже по ходу речи.';
 
-export function courseSystemPrompt(brief: CourseBrief, speech: SpeechLanguage): string {
+export function courseSystemPrompt(brief: CourseBrief, speech: SpeechLanguage, female = true): string {
   const questions = brief.questions
     .map(({ key, question: q, failed }) =>
       [
@@ -112,6 +118,7 @@ export function courseSystemPrompt(brief: CourseBrief, speech: SpeechLanguage): 
     FORMAT,
     TASKS,
     speechRules(speech),
+    ownGender(female),
     TEACHING,
     NOTES,
     `ХОД УРОКА
@@ -159,7 +166,7 @@ const LEVEL: Record<LanguageLevel, string> = {
   free: 'Уровень свободный. Говори естественно, с живыми оборотами и сленгом. На язык ученика переходи, только если просят.',
 };
 
-export function languageSystemPrompt(brief: LanguageBrief): string {
+export function languageSystemPrompt(brief: LanguageBrief, female = true): string {
   const target = TARGET[brief.target];
   return [
     CHARACTER,
@@ -170,6 +177,7 @@ export function languageSystemPrompt(brief: LanguageBrief): string {
 Каждая произносимая строка — целиком на одном языке: голоса разные. Нужны два языка — пиши двумя строками.
 Самая первая фраза ответа — короткая.${openers(brief.target)} За ход одна–три фразы, потом слово ученику: говорить должен он, а не ты.
 Никаких списков, скобок, звёздочек и эмодзи в произносимых строках. Числа пиши словами. В русских словах с двойным чтением ставь ударение: замо́к.${brief.target === 'he' ? '\nНа доске иврит пиши без огласовок, чтение давай русскими буквами в @term. Обращение к ученику в мужском или женском роде: спроси один раз в начале и дальше держись его.' : ''}`,
+    ownGender(female),
     `КАК УЧИТЬ ЯЗЫКУ
 Разыгрывай сцену: ты собеседник в ней, а не учитель, который её описывает. Держи её живой: у твоего героя есть своё настроение и цель.
 Не перебивай ошибками. Дослушай, ответь по смыслу, а потом одну главную ошибку хода разбери на доске: @fix как сказано | как надо | почему. Мелочи пропускай.

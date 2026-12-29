@@ -109,7 +109,7 @@ import {
 import { createFileDecoder } from './lectureFileDecode';
 import { prepareStudyFor, setStudyHearing, showStudy } from './study';
 import { hurry } from '../jarvis/tutor/priority';
-import { setTutorHearing, showTutor } from './tutor';
+import { setTutorHearing, showTutor, tutorAvailable } from './tutor';
 import { setBrain } from '../jarvis/lecture/summarize';
 import { displayMediaGrant } from './systemAudio';
 import { enqueueDocument, watchInbox } from './documents';
@@ -1321,7 +1321,7 @@ export async function startNotesBridge(options: { settings: SettingsStore }): Pr
         .catch((error: unknown) => console.error(`[jarvis:lecture] курс не сменился: ${error instanceof Error ? error.message : String(error)}`));
     },
     onStudy: () => showStudy(),
-    onTutor: () => showTutor(),
+    onTutor: tutorAvailable() ? () => showTutor() : undefined,
     onOpenNotes: () => {
       const файл = latestNotesFile(настройкиЛекции());
       if (!файл) return false;
@@ -1779,7 +1779,7 @@ async function поднятьМост(options: {
         .catch((error: unknown) => console.error(`[jarvis:lecture] курс не сменился: ${error instanceof Error ? error.message : String(error)}`));
     },
     onStudy: () => showStudy(),
-    onTutor: () => showTutor(),
+    onTutor: tutorAvailable() ? () => showTutor() : undefined,
     onOpenNotes: () => {
       const файл = latestNotesFile(настройкиЛекции());
       if (!файл) return false;

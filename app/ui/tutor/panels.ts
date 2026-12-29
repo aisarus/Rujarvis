@@ -2,6 +2,7 @@
 
 import type { LessonReport } from '../../../jarvis/tutor/types';
 import type { LessonWish } from '../../../jarvis/tutor/choose';
+import { TUTOR_VOICES } from '../../../jarvis/tutor/voiceNames';
 import type { ChoiceView } from '../../tutorContract';
 import { withMath } from './formula';
 import { T } from './words';
@@ -66,6 +67,27 @@ export function choicePanel(view: ChoiceView, on: { inLesson: boolean; begin(wis
   if (on.inLesson) row.append(press('plain', T('Вернуться к уроку', 'Back to the lesson'), on.back));
   if (view.courses.length === 0) row.append(press('plain', T('Открыть «Учёбу»', 'Open Study'), on.study));
   if (row.childElementCount) out.push(row);
+  return out;
+}
+
+export function voicePanel(now: number, note: string | undefined, on: { pick(n: number): void; done(): void }): HTMLElement[] {
+  const out: HTMLElement[] = [el('h1', '', T('Каким голосом говорить?', 'Which voice should I use?')), el('p', '', note ?? T('Нажми на имя, и голос скажет пару слов.', 'Press a name to hear a few words.'))];
+  const buttons = TUTOR_VOICES.map((v, n) => {
+    const b = press('pick', T(v.ru, v.en), () => {
+      buttons.forEach((other, i) => other.setAttribute('aria-pressed', String(i === n)));
+      on.pick(n);
+    }, T(v.how.ru, v.how.en));
+    b.setAttribute('aria-pressed', String(n === now));
+    return b;
+  });
+  for (const female of [true, false]) {
+    const list = el('div', 'choices voices');
+    list.append(...buttons.filter((_, n) => TUTOR_VOICES[n]?.female === female));
+    out.push(el('h2', '', female ? T('Женские', 'Female') : T('Мужские', 'Male')), list);
+  }
+  const row = el('div', 'row');
+  row.append(press('main', T('Готово', 'Done'), on.done));
+  out.push(row);
   return out;
 }
 

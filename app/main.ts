@@ -25,7 +25,7 @@ import { openSettingsWindow, sendUpdateState } from './settingsWindow';
 import { lectureStateFile, parseLectureCommand, writeLectureState, type LectureCommand } from './lectureCommand';
 import { finishLecture, lectureFinishing, lectureNow, lectureState, onLectureState } from './lectureMode';
 import { configureStudy, showStudy, startRecordingsCleanup } from './study';
-import { closeTutor, configureTutor, showTutor } from './tutor';
+import { closeTutor, configureTutor, showTutor, tutorAvailable } from './tutor';
 import { uiStrings } from './ui/strings';
 import { startUpdateChecks, updateState } from './updater';
 import { startJarvisVoiceBridge, startNotesBridge, type JarvisVoiceBridge, type NotesBridge } from './voiceBridge';
@@ -70,7 +70,7 @@ settings.subscribe((next) => setLanguage(next.language));
 
 // Учёба: окно открывается из трея, с плашки и голосом.
 configureStudy({ settings: () => settings.get(), paths: PATHS });
-configureTutor({ settings: () => settings.get(), paths: PATHS });
+configureTutor({ settings: () => settings.get(), save: (patch) => void settings.update(patch), paths: PATHS });
 // Звук лекций старше недели — прочь, если так в настройках: пара — 280 МБ.
 startRecordingsCleanup();
 // Мост — голосовой Джарвис целиком или конспектор без голоса (`edition`).
@@ -300,7 +300,7 @@ function refreshTray(): void {
       { type: 'separator' },
       { label: t.trayEvents, enabled: Boolean(bridge), click: () => bridge?.showEvents() },
       { label: t.trayStudy, click: () => showStudy() },
-      { label: t.trayTutor, click: () => showTutor() },
+      ...(tutorAvailable() ? [{ label: t.trayTutor, click: () => showTutor() }] : []),
       // Микрофон — и мышью тоже.
       //
       // Выключался он только сочетанием Ctrl+M, а голосом вернуть слух нельзя

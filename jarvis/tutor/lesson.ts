@@ -239,6 +239,11 @@ export class Lesson {
     this.abort?.abort();
   }
 
+  /** Сказать репетитору между делом: дойдёт со следующей репликой ученика. */
+  tell(note: string): void {
+    this.notes.push(note);
+  }
+
   /** Записи ученика живут на странице; сюда приходят для сохранения. Новый лист он тоже может завести сам. */
   sheet(page: number, change: SheetChange): void {
     const { pages } = this.record;
@@ -560,7 +565,7 @@ export class Lesson {
     this.settle(task, verdict, shown, why);
     this.turnVerdict = verdict;
     const reference = task.kind === 'quiz' ? `верный вариант ${(task.correctIndex ?? 0) + 1}` : `эталон ${rounded(task.reference ?? 0)}`;
-    this.notes.push(`[Программа сверила: ответ ${shown} — ${verdict === 'correct' ? 'ВЕРНО' : `НЕВЕРНО, ${reference}`}. Попытка ${task.attempts.length}.${verdict === 'wrong' && why ? ` Почему так отвечают: ${why}` : ''} Ставить @answer уже не нужно.]`);
+    this.notes.push(`[Программа сверила: ответ ${shown} — ${verdict === 'correct' ? 'ВЕРНО' : `НЕВЕРНО, ${reference}`}. Попытка ${task.attempts.length}${task.helped ? ', подсказка была' : ''}.${verdict === 'wrong' && why ? ` Почему так отвечают: ${why}` : ''} Ставить @answer уже не нужно.]`);
   }
 
   private settle(task: TaskRecord, verdict: Verdict, given: string, why?: string): void {

@@ -70,7 +70,7 @@ else {
     }
     setLanguage(settings.get().language);
     configureStudy({ settings: () => settings.get(), paths: own });
-    configureTutor({ settings: () => settings.get(), paths: own, hidden: process.argv.includes('--hidden') });
+    configureTutor({ settings: () => settings.get(), save: (patch) => void settings.update(patch), paths: own, hidden: process.argv.includes('--hidden') });
     begin();
   });
 }

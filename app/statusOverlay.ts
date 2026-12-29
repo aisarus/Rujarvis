@@ -162,7 +162,7 @@ function placeOverlay(saved: { x: number; y: number } | null, size: Размер
   return fitOnScreen(saved, size, area);
 }
 
-export function buildOverlayHtml(look: Look = currentLook()): string {
+export function buildOverlayHtml(look: Look = currentLook(), tutor = true): string {
   return `<!doctype html>
 <html lang="${currentLanguage()}" data-look="${look}">
 <head><meta charset="utf-8"><title>${tr('Джарвис', 'Jarvis')}</title>
@@ -260,6 +260,7 @@ export function buildOverlayHtml(look: Look = currentLook()): string {
   #bar button:hover, #row button:hover { border-color: var(--line-2); }
   #bar button.on, #row button.on { background: var(--bad); border-color: var(--bad); color: var(--surface); font-weight: 600; }
   #bar button:disabled, #row button:disabled { opacity: 0.55; cursor: default; }
+  #tutor small { margin-inline-start: 5px; font-size: 0.8em; opacity: 0.65; }
   #bar button.drop { border-color: var(--accent); background: var(--accent-soft); }
   body.big #bar button, body.big #row button { font-size: 20px; padding: 10px 18px; }
   #sources { display: none; flex-wrap: wrap; gap: 6px; padding: 0 12px 11px; }
@@ -361,7 +362,7 @@ export function buildOverlayHtml(look: Look = currentLook()): string {
   <button id="course" type="button" style="display:none"></button>
   <button id="file" type="button" title="${tr('Запись лекции или учебный документ (PDF, Word, PowerPoint, фото). Можно перетащить файл сюда', 'A lecture recording or a study document (PDF, Word, PowerPoint, photo). You can drop a file here')}">${tr('Из файла…', 'From a file…')}</button>
   <button id="study" type="button">${tr('Учёба', 'Study')}</button>
-  <button id="tutor" type="button" title="${tr('Позаниматься с репетитором у доски', 'Study with a tutor at the board')}">${tr('Урок', 'Lesson')}</button>
+  <button id="tutor" type="button"${tutor ? '' : ' hidden'} title="${tr('Позаниматься с репетитором у доски. Пробная версия', 'Study with a tutor at the board. Trial version')}">${tr('Репетитор', 'Tutor')}<small>${tr('проба', 'trial')}</small></button>
 </div>
 <div id="sources">
   <button id="source-mic" type="button">${tr('В аудитории (микрофон)', 'In the room (microphone)')}</button>
@@ -624,7 +625,7 @@ export interface StatusOverlayOptions {
   onFile?: (file: string | null) => void;
   /** Кнопка «Учёба». */
   onStudy?: () => void;
-  /** Кнопка «Урок»: репетитор у доски. */
+  /** Кнопка «Репетитор». Не дана — кнопки нет. */
   onTutor?: () => void;
   /** «Конспект ↗» на уменьшенной плашке; false — открывать нечего. */
   onOpenNotes?: () => boolean;
@@ -708,7 +709,7 @@ export function createStatusOverlay(options: StatusOverlayOptions = {}): StatusO
   let последнее: Record<string, unknown> | null = null;
   const dir = mkdtempSync(path.join(os.tmpdir(), 'jarvis-overlay-'));
   const pagePath = path.join(dir, 'overlay.html');
-  writeFileSync(pagePath, buildOverlayHtml(), 'utf8');
+  writeFileSync(pagePath, buildOverlayHtml(undefined, options.onTutor !== undefined), 'utf8');
 
   let window = openWindow(pagePath, () => размер(крупно, вид));
 

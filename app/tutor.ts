@@ -32,6 +32,7 @@ import { LessonStore } from '../jarvis/tutor/store';
 import type { LessonPlan, LessonRecord, SheetLook, SpeechLanguage } from '../jarvis/tutor/types';
 import { createDetector, installVad, vadInstalled } from '../jarvis/tutor/vad';
 import { installLiveVoice, liveVoiceInstalled, LiveVoice, withoutStress } from '../jarvis/tutor/voice';
+import { isFemaleVoice, TUTOR_VOICES, VOICE_SAMPLE } from '../jarvis/tutor/voiceNames';
 import { findGpuWhisper, gpuWhisperDir, startGpuWhisper, type GpuWhisperServer } from '../jarvis/voice/gpuWhisper';
 import { createGpuTranscriber, isWhisperServerReady, WHISPER_SERVER_PORT } from './gpuTranscriber';
 import { lectureState, onLectureState, type LectureState } from './lectureMode';
@@ -58,6 +59,7 @@ export interface TutorSources {
 
 export interface TutorSetup {
   settings: () => AppSettings;
+  save(patch: Partial<AppSettings>): void;
   paths: JarvisPaths;
   /** Для проверки: своё хранилище и спрятанное окно. */
   sources?: () => TutorSources | null;
@@ -80,8 +82,11 @@ let desk: Desk | null = null;
 
 export function configureTutor(options: TutorSetup): void {
   setup = options;
-  onStudyLesson((course, topicId) => showTutor(topicId ? { kind: 'topic', course, topicId } : { kind: 'said', subject: course }));
+  onStudyLesson((course, topicId) => showTutor(topicId ? { kind: 'topic', course, topicId } : { kind: 'said', subject: course }), tutorAvailable);
 }
+
+/** Думает репетитор через Claude Code: с одним Codex урока пока нет, и кнопку показывать незачем. */
+export const tutorAvailable = (): boolean => resolveCli('claude') !== null;
 
 export function setTutorHearing(next: TutorHearing | null): void {
   hearing = next;
@@ -216,6 +221,12 @@ class Desk {
       case 'mute':
         room?.setMuted(m.on);
         return;
+      case 'voices':
+        this.voices(m.open);
+        return;
+      case 'voice':
+        void this.tryVoice(m.n);
+        return;
       case 'retry':
         void room?.lesson.retry();
         return;
@@ -228,6 +239,31 @@ class Desk {
       case 'trouble':
         this.log(`страница: ${m.text}`);
     }
+  }
+
+  // ——— Голос ———
+
+  private voices(open: boolean): void {
+    const { room } = this;
+    if (!room) return;
+    if (open) this.send({ type: 'voices', now: this.s.settings().tutorVoice, note: this.voiceNote(room) });
+    else room.setVoice(this.s.settings().tutorVoice);
+    room.setChoosing(open);
+  }
+
+  private voiceNote(room: Room): string | undefined {
+    if (this.silent) return tr('Идёт запись лекции, поэтому послушать голос сейчас нельзя. Выбор запомню.', 'A lecture is being recorded, so voices can’t be played now. Your choice will be kept.');
+    if (!room.canChangeVoice) return tr('Живые голоса ещё скачиваются или этому компьютеру не по силам, пока говорит обычный. Выбор запомню.', 'The lively voices are still downloading or too heavy for this computer; the plain one speaks for now. Your choice will be kept.');
+    const { plan } = room.lesson.record;
+    return plan.mode === 'language' && plan.target === 'he' ? tr('На иврите голос пока один. Выбранный будет объяснять.', 'There is only one Hebrew voice so far. The one you pick will do the explaining.') : undefined;
+  }
+
+  private async tryVoice(n: number): Promise<void> {
+    if (!this.room || !TUTOR_VOICES[n]) return;
+    this.s.save({ tutorVoice: n });
+    const lang = this.s.settings().language;
+    const sound = await this.room.sample(n, VOICE_SAMPLE[lang], lang).catch(() => null);
+    if (sound) this.send({ type: 'sample', n, ...sound });
   }
 
   private snapshot(): Promise<SheetLook | null> {
@@ -311,16 +347,17 @@ class Desk {
       this.send({ type: 'trouble', kind: 'other', text: tr('Для урока нужен Claude Code: поставь его и войди в подписку, потом открой урок снова.', 'Lessons need Claude Code: install it, sign in, then open the lesson again.') });
       return;
     }
+    const female = isFemaleVoice(settings().tutorVoice);
     let brief: CourseBrief | undefined;
     let system: string;
     if (plan.mode === 'course') {
       const same = (p: LessonPlan): boolean => p.mode === 'course' && p.course === plan.course;
       brief = await courseBrief(plan.course, plan.topicId, { study: sources.store, notes: sources.notes, lastLesson: this.lessons.lastFinished(same) });
-      system = courseSystemPrompt(brief, speech);
+      system = courseSystemPrompt(brief, speech, female);
     } else {
       const last = this.lessons.lastFinished((p) => p.mode === 'language' && p.target === plan.target);
       const days = last ? Math.floor((Date.now() - (last.endedAt ?? 0)) / 86_400_000) : 0;
-      system = languageSystemPrompt({ target: plan.target, level: plan.level, scene: plan.scene, explain: lang, mistakes: last?.report?.mistakes ?? [], ...(last?.report ? { last: { summary: last.report.summary, daysAgo: days } } : {}) });
+      system = languageSystemPrompt({ target: plan.target, level: plan.level, scene: plan.scene, explain: lang, mistakes: last?.report?.mistakes ?? [], ...(last?.report ? { last: { summary: last.report.summary, daysAgo: days } } : {}) }, female);
     }
     if (generation !== this.generation || this.closed) return;
 
@@ -370,6 +407,7 @@ class Desk {
           record,
         ),
       voice,
+      voiceNumber: settings().tutorVoice,
       language: speech,
       ...(ears ? { detector: createDetector(vad), transcribe: (samples: Float32Array, stale?: AbortSignal) => this.hear(samples, speech, lang, words, stale) } : {}),
       send: (m) => this.send(m),
@@ -386,8 +424,11 @@ class Desk {
   }
 
   private leaveRoom(): void {
-    this.room?.close();
+    if (!this.room) return;
+    const { record } = this.room.lesson;
+    this.room.close();
     this.room = null;
+    this.lessons.dropIfEmpty(record);
   }
 
   // ——— Слух ———

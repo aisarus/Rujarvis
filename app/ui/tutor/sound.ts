@@ -84,6 +84,11 @@ export class VoiceOut {
     this.unhush();
   }
 
+  close(): void {
+    this.stop();
+    void this.context.close();
+  }
+
   /** Громкость сейчас, 0…1 — для лампы. */
   level(): number {
     if (!this.source || this.hushed) return 0;

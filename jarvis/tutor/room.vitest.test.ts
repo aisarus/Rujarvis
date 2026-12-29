@@ -13,6 +13,7 @@ const speech = { samples: new Float32Array(160), sampleRate: 16_000 };
 function room(voice: TutorVoice = { say: async () => speech, drop: () => undefined, dispose: () => undefined }, hears?: string) {
   const sent: RoomMessage[] = [];
   const toJarvis: string[] = [];
+  const told: string[] = [];
   const turns: StudentTurn[] = [];
   let emit: (e: RoomEvent) => void = () => undefined;
   let turn = 1;
@@ -25,14 +26,14 @@ function room(voice: TutorVoice = { say: async () => speech, drop: () => undefin
           turn += 1;
           emit({ type: 'thinking', turn });
         },
-        interrupt: () => undefined, played: () => undefined, close: () => undefined,
+        interrupt: () => undefined, played: () => undefined, close: () => undefined, tell: (note: string) => told.push(note),
       } as unknown as Lesson;
     },
     ...(hears === undefined ? {} : { transcribe: async () => hears, detector: { speech: (f: Float32Array) => (f[0] ?? 0) !== 0 } }),
     voice, language: 'ru', send: (m) => sent.push(m), snapshot: async () => null, toJarvis: (text) => toJarvis.push(text), now: () => Date.now(),
   });
   emit({ type: 'thinking', turn });
-  return { r, sent, turns, toJarvis, emit: (e: RoomEvent) => emit(e), turn: () => turn, kinds: () => sent.map((m) => m.type) };
+  return { r, sent, turns, toJarvis, told, emit: (e: RoomEvent) => emit(e), turn: () => turn, kinds: () => sent.map((m) => m.type) };
 }
 
 beforeEach(() => void vi.useFakeTimers());
@@ -84,6 +85,69 @@ describe('готовые начала', () => {
     t.emit({ type: 'say', turn: 1, n: 1, text: 'Это середина, когда всё по порядку стоит.' });
     await vi.advanceTimersByTimeAsync(0);
     expect(t.sent.flatMap((m) => (m.type === 'audio' ? [[m.n, m.more ?? false]] : []))).toEqual([[0, false], [1, true], [1, false]]);
+  });
+});
+
+describe('смена голоса', () => {
+  const voices = () => {
+    const said: Array<[string, number | undefined]> = [];
+    return { said, voice: { keeps: true, say: async (text: string, o: { voice?: number }) => (said.push([text, o.voice]), speech), drop: () => undefined, dispose: () => undefined } };
+  };
+
+  it('ещё не звучавшее озвучивается заново, звучащее — нет', async () => {
+    const { said, voice } = voices();
+    const t = room(voice);
+    t.emit({ type: 'say', turn: 1, n: 0, text: 'Первая.' });
+    t.emit({ type: 'say', turn: 1, n: 1, text: 'Вторая.' });
+    await vi.advanceTimersByTimeAsync(0);
+    t.r.played(1, 0, 'say');
+    t.r.setVoice(7);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(said).toEqual([['Первая.', 0], ['Вторая.', 0], ['Вторая.', 7]]);
+    expect(t.kinds().slice(-2)).toEqual(['recast', 'audio']);
+  });
+
+  it('запись прежним голосом, поспевшая после смены, не звучит', async () => {
+    const t = room({ keeps: true, say: (_text, o) => new Promise((r) => setTimeout(() => r({ ...speech, sampleRate: o.voice ? 2 : 1 }), 500)), drop: () => undefined, dispose: () => undefined });
+    t.emit({ type: 'say', turn: 1, n: 0, text: 'Первая.' });
+    await vi.advanceTimersByTimeAsync(100);
+    t.r.setVoice(7);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(t.sent.flatMap((m) => (m.type === 'audio' ? [m.sampleRate] : []))).toEqual([2]);
+  });
+
+  it('о роде репетитор узнаёт, только когда он сменился', () => {
+    const t = room();
+    t.r.setVoice(3);
+    expect(t.told).toEqual([]);
+    t.r.setVoice(6);
+    expect(t.told).toEqual([expect.stringContaining('я обвёл')]);
+  });
+
+  it('пока выбирают, урок на паузе и пробы не слушает; закрыли — идёт дальше', async () => {
+    const t = room(undefined, 'Привет, давай разберёмся.');
+    const talk = async (): Promise<void> => {
+      for (const level of [...Array<number>(20).fill(0.1), ...Array<number>(60).fill(0)]) {
+        t.r.mic(new Float32Array(EAR_FRAME).fill(level));
+        await vi.advanceTimersByTimeAsync(32);
+      }
+    };
+    t.r.setChoosing(true);
+    await talk();
+    expect(t.turns).toEqual([]);
+    expect(t.sent.at(-1)).toEqual({ type: 'hush' });
+    t.r.setChoosing(false);
+    expect(t.kinds()).toContain('unhush');
+    await talk();
+    expect(t.turns).toHaveLength(1);
+  });
+
+  it('пауза, поставленная до выбора, остаётся', async () => {
+    const t = room();
+    await t.r.command('pause');
+    t.r.setChoosing(true);
+    t.r.setChoosing(false);
+    expect(t.kinds()).not.toContain('unhush');
   });
 });
 

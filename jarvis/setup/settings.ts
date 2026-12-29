@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 
 import { isPrivateEndpoint, normaliseEndpoint } from '../backends/localModel';
+import { TUTOR_VOICES } from '../tutor/voiceNames';
 import { DEFAULT_WHISPER_MODEL, WHISPER_MODEL_IDS, type WhisperModelId } from '../voice/sttModels';
 import { DEFAULT_VOICE, VOICES } from '../voice/tts';
 
@@ -137,6 +138,8 @@ export interface AppSettings {
   edition: Edition;
   /** Кто пишет конспект: Claude Code, Codex или кто установлен. */
   brain: Brain;
+  /** Голос репетитора: место в `TUTOR_VOICES`. Меняется в окне урока. */
+  tutorVoice: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -165,6 +168,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   recordingsKeep: 'week',
   edition: 'full',
   brain: 'auto',
+  tutorVoice: 0,
 };
 
 /** На каком языке пишутся конспекты: свой выбор — или язык интерфейса. */
@@ -237,6 +241,7 @@ export function normaliseSettings(raw: unknown): AppSettings {
     recordingsKeep: input.recordingsKeep === 'forever' ? 'forever' : 'week',
     edition: input.edition === 'notes' ? 'notes' : 'full',
     brain: input.brain === 'claude' || input.brain === 'codex' ? input.brain : 'auto',
+    tutorVoice: TUTOR_VOICES.findIndex((_, n) => n === input.tutorVoice) >= 0 ? (input.tutorVoice as number) : DEFAULT_SETTINGS.tutorVoice,
   };
 }
 

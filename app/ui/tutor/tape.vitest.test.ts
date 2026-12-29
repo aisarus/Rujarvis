@@ -122,6 +122,32 @@ describe('лента', () => {
     await tick();
     expect(s.log.slice(-2)).toEqual(['молчит', 'твой ход']);
   });
+  it('на паузе новая фраза не начинается, даже если звук уже есть', async () => {
+    const s = stage();
+    s.tape.setHushed(true);
+    s.tape.push(say(0));
+    s.tape.clip(1, 0, clip);
+    await tick();
+    expect(s.log).toEqual([]);
+    s.tape.setHushed(false);
+    await tick();
+    expect(s.log).toEqual(['говорит', 'say 0', 'фраза 0']);
+  });
+  it('голос сменился: звучащая фраза доигрывает, остальные ждут новой записи', async () => {
+    const s = stage();
+    for (const n of [0, 1]) {
+      s.tape.push(say(n));
+      s.tape.clip(1, n, clip);
+    }
+    await tick();
+    s.tape.recast();
+    s.sound();
+    await tick();
+    expect(s.log).toEqual(['говорит', 'say 0', 'фраза 0']);
+    s.tape.clip(1, 1, clip);
+    await tick();
+    expect(s.log.slice(3)).toEqual(['say 1', 'фраза 1']);
+  });
   it('оборвали — остальное не играет, следующий ход чистый', async () => {
     const s = stage();
     s.tape.push(say(0));

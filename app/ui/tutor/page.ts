@@ -5,7 +5,7 @@ import type { LessonStep } from '../../../jarvis/tutor/types';
 import { Board, wait } from './board';
 import { Lamp, type LampMood } from './lamp';
 import { Microphone, VoiceOut } from './sound';
-import { choicePanel, reportPanel } from './panels';
+import { choicePanel, reportPanel, voicePanel } from './panels';
 import { iconButton, Ribbon } from './ribbon';
 import { Tape } from './tape';
 import { newId, type Tool } from './things';
@@ -40,6 +40,8 @@ let paused = false;
 let muted = false;
 let hears = false;
 let inLesson = false;
+/** Урок собран: до этого менять голос не у кого. */
+let roomReady = false;
 let finished = false;
 let openTask: string | null = null;
 let countedMs = 0;
@@ -65,6 +67,8 @@ function refresh(): void {
     speaking: T('Говорит', 'Speaking'),
     listening: !hears ? T('Твой ход: пиши на листе или текстом', 'Your turn: write or type') : muted ? T('Твой ход. Микрофон выключен', 'Your turn. Microphone is off') : T('Твой ход: говори или пиши', 'Your turn: speak or write'),
   };
+  $<HTMLButtonElement>('stop').disabled = !inLesson || finished || paused || !(speaking || thinking || turnOpen);
+  $<HTMLButtonElement>('voice').disabled = !inLesson || finished || !roomReady;
   const state = $('state');
   if (state.textContent !== words[now]) state.textContent = words[now];
 }
@@ -347,6 +351,8 @@ $<HTMLFormElement>('say').addEventListener('submit', (e) => {
 });
 
 $('subject').addEventListener('click', () => send({ type: 'menu' }));
+$('voice').addEventListener('click', () => send({ type: 'voices', open: true }));
+$('stop').addEventListener('click', () => command('stop'));
 $('finish').addEventListener('click', () => {
   if (inLesson && !finished) command('end');
   else send({ type: 'close' });
@@ -456,7 +462,18 @@ document.addEventListener('drop', (e) => {
 
 // ——— Поверх листа ———
 
+/** Пробы голосов идут мимо ленты урока: она в это время на паузе. */
+let trial: { out: VoiceOut; n: number } | null = null;
+
+function endTrial(): void {
+  if (!trial) return;
+  trial.out.close();
+  trial = null;
+  send({ type: 'voices', open: false });
+}
+
 function openPanel(...content: HTMLElement[]): void {
+  endTrial();
   const slip = document.createElement('div');
   slip.className = 'slip';
   slip.setAttribute('role', 'dialog');
@@ -468,6 +485,7 @@ function openPanel(...content: HTMLElement[]): void {
 }
 
 function closePanel(): void {
+  endTrial();
   $('panel').hidden = true;
   $('panel').replaceChildren();
 }
@@ -486,6 +504,7 @@ function lesson(view: LessonView): void {
   closePanel();
   hideNotice();
   inLesson = true;
+  roomReady = false;
   finished = false;
   paused = false;
   thinking = true;
@@ -563,6 +582,24 @@ window.tutor.on((m) => {
     case 'paused':
       paused = m.on;
       break;
+    case 'recast':
+      tape.recast();
+      return;
+    case 'voices':
+      openPanel(
+        ...voicePanel(m.now, m.note, {
+          pick: (n) => {
+            if (trial) trial.n = n;
+            send({ type: 'voice', n });
+          },
+          done: closePanel,
+        }),
+      );
+      trial = { out: new VoiceOut(), n: m.now };
+      return;
+    case 'sample':
+      if (trial?.n === m.n) void trial.out.play(m);
+      return;
     case 'pace':
       showNotice(m.speed < 1 ? T('Говорю медленнее', 'Speaking slower') : m.speed > 1 ? T('Говорю быстрее', 'Speaking faster') : T('Обычный темп', 'Normal pace'));
       return;
@@ -587,6 +624,7 @@ window.tutor.on((m) => {
       return;
     case 'hearing':
       hears = m.state === 'ready';
+      roomReady ||= m.state !== 'starting';
       deafWhy = m.why ?? '';
       if (hears && !muted && !finished) mic.start();
       else mic.stop();
@@ -625,6 +663,10 @@ $('send').textContent = T('Сказать', 'Say');
 $('mic').setAttribute('aria-label', T('Микрофон', 'Microphone'));
 $('viewport').setAttribute('aria-label', T('Доска', 'Board'));
 $('finish').textContent = T('Закончить', 'Finish');
+$('voice').textContent = T('Голос', 'Voice');
+$('voice').title = T('Выбрать голос репетитора', 'Choose the tutor’s voice');
+$('stop').textContent = T('Стоп', 'Stop');
+$('stop').title = T('Замолчать (Esc)', 'Be quiet (Esc)');
 window.addEventListener('error', (e) => send({ type: 'trouble', text: `${e.message} (${e.filename}:${e.lineno})` }));
 window.addEventListener('unhandledrejection', (e) => send({ type: 'trouble', text: String(e.reason) }));
 drawSteps('recall');
