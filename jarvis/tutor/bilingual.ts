@@ -19,8 +19,8 @@ export interface BilingualEars {
   target: SpeechLanguage;
   /** Общая модель; `auto` — язык определяет сама. */
   general(language: SpeechLanguage | 'auto'): Promise<Heard>;
-  /** Модель языка урока, если стоит отдельная. */
-  special?(): Promise<Heard>;
+  /** Модель языка урока, если стоит отдельная; `null` — её сейчас нет. */
+  special?(): Promise<Heard | null>;
 }
 
 const SURE = 0.8;

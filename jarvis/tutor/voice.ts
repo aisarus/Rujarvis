@@ -10,13 +10,16 @@
  * espeak-ng, и голоса Piper с ней не говорят.
  */
 
-import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 
 import { installArchive, type ModelInstallProgress } from '../voice/modelArchive';
+import { decodeWav, encodeWav16 } from '../voice/wav';
+import { isOpener, spokenKey } from './openers';
 import type { SpeechLanguage } from './types';
 
 const PACK = 'sherpa-onnx-supertonic-3-tts-int8-2026-05-11';
@@ -60,10 +63,14 @@ export interface SayOptions {
   /** Первая фраза ответа: важнее успеть, чем отшлифовать. */
   hurry?: boolean;
   voice?: number;
+  /** Сохранить запись: понадобится ещё не раз. */
+  keep?: boolean;
 }
 
 export interface TutorVoice {
   say(text: string, options: SayOptions): Promise<Speech>;
+  /** Умеет хранить записи: частые начала фраз стоит озвучить заранее. */
+  readonly keeps?: boolean;
   /** Бросить всё, что ещё не прозвучало: ученик заговорил. */
   drop(): void;
   dispose(): void;
@@ -156,6 +163,7 @@ export class LiveVoice implements TutorVoice {
   private slow = 0;
   private broken = false;
   private rough = false;
+  private readonly kept = new Map<string, Speech>();
   private readonly waiting = new Map<number, { resolve(s: Speech): void; reject(e: Error): void; long: boolean }>();
 
   constructor(private readonly o: LiveVoiceOptions) {}
@@ -210,19 +218,57 @@ export class LiveVoice implements TutorVoice {
   async say(text: string, options: SayOptions): Promise<Speech> {
     // Иврита у Supertonic и обычных голосов нет.
     if (options.language === 'he') return this.o.hebrew ? this.o.hebrew.say(text, options) : Promise.reject(new Error('голоса на иврите нет'));
-    if (this.broken || !liveVoiceInstalled(this.o.installRoot)) return this.other(text, options);
+    if (!this.keeps) return this.other(text, options);
+    const file = this.keptFile(text, options);
+    const ready = this.recall(file);
+    if (ready) return ready;
     this.warm();
     const worker = this.worker;
     if (!worker) return this.other(text, options);
     const id = (this.next += 1);
     try {
-      return await new Promise<Speech>((resolve, reject) => {
+      const speech = await new Promise<Speech>((resolve, reject) => {
         this.waiting.set(id, { resolve, reject, long: text.length > 30 });
         worker.postMessage({ id, text, sid: (options.voice ?? 0) % LIVE_VOICE.speakers, speed: 1.05 * (options.speed ?? 1), steps: options.hurry || this.rough ? STEPS.quick : STEPS.fine, lang: options.language });
       });
+      if (options.keep) this.remember(file, speech);
+      return speech;
     } catch (error) {
       if (error instanceof Error && error.message === 'брошено') throw error;
       return this.other(text, options);
+    }
+  }
+
+  get keeps(): boolean {
+    return !this.broken && liveVoiceInstalled(this.o.installRoot);
+  }
+
+  private keptFile(text: string, options: SayOptions): string {
+    const key = [options.language, options.voice ?? 0, options.speed ?? 1, spokenKey(text)].join('|');
+    return path.join(this.o.installRoot, PACK, 'said', `${createHash('sha1').update(key).digest('hex').slice(0, 16)}.wav`);
+  }
+
+  private recall(file: string): Speech | null {
+    const known = this.kept.get(file);
+    if (known) return known;
+    if (!existsSync(file)) return null;
+    try {
+      const speech = decodeWav(readFileSync(file));
+      this.kept.set(file, speech);
+      return speech;
+    } catch {
+      // Файл оборван — озвучится заново.
+      return null;
+    }
+  }
+
+  private remember(file: string, speech: Speech): void {
+    this.kept.set(file, speech);
+    try {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, encodeWav16(speech.samples, speech.sampleRate));
+    } catch (error) {
+      this.o.log?.(`запись фразы не сохранилась: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -277,7 +323,7 @@ export function speechRuns(text: string, main: SpeechLanguage): SpeechRun[] {
 export function headAndTail(text: string): [string, string] | null {
   for (const m of text.matchAll(/[,;:](?=\s)|\s[—–](?=\s)/gu)) {
     const at = m.index + m[0].length;
-    if (at < 9) continue;
+    if (at < 9 && !isOpener(text.slice(0, at))) continue;
     if (at > 48 || text.length - at < 14) return null;
     return [text.slice(0, at).trim(), text.slice(at).trim()];
   }

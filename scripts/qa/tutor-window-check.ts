@@ -438,6 +438,7 @@ async function live(): Promise<Live | null> {
   const done = async (): Promise<void> => {
     const delays = [...(tutorRoomForCheck()?.delays ?? [])];
     console.log(`задержки ответа, с: ${delays.map((d) => (d / 1000).toFixed(1)).join(', ')}`);
+    console.log(`пауза после первой фразы, с: ${(tutorRoomForCheck()?.gaps ?? []).map((d) => (d / 1000).toFixed(1)).join(', ')}`);
     const bad = lines.filter((l) => l.startsWith('страница:'));
     check('на странице нет ошибок', bad.length === 0, bad.join(' | '));
     closeTutor();

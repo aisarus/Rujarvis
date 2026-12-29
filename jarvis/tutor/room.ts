@@ -11,6 +11,7 @@ import { EchoGuard } from '../voice/echo';
 import { Ears } from './ears';
 import { Leak, loudness } from './leak';
 import type { Lesson, StudentTurn } from './lesson';
+import { isOpener, OPENERS } from './openers';
 import { roomCommand, type RoomCommand } from './roomCommands';
 import type { SpeechDetector } from './vad';
 import type { RoomEvent, SheetChange, SheetLook, SpeechLanguage } from './types';
@@ -48,7 +49,7 @@ export interface RoomDeps {
 
 const PACES = [0.75, 0.87, 1, 1.12, 1.25];
 /** Модель молчит столько после фразы ученика — репетитор подаёт голос, чтобы не висела тишина. */
-const MURMUR_MS = 1_900;
+const MURMUR_MS = 2_700;
 /** Ни одно не должно звучать как «верно» или «неверно»: ответ ещё не готов. */
 const MURMURS: Record<SpeechLanguage, readonly string[]> = {
   ru: ['Так…', 'Сейчас…', 'Так, смотри…', 'Секунду…'],
@@ -57,6 +58,8 @@ const MURMURS: Record<SpeechLanguage, readonly string[]> = {
 };
 /** Место в ленте перед первой строкой хода. */
 const MURMUR_N = -1;
+/** Тише этого — шум цифровой тишины, а не голос. */
+const SOUND = 0.002;
 /** Перо отпущено, но рука ещё над доской. */
 const PEN_REST_MS = 1_200;
 
@@ -68,6 +71,8 @@ export class Room {
   private readonly echo = new EchoGuard({ windowMs: 25_000, keep: 6 });
   private readonly leak = new Leak();
   private speaking = false;
+  /** Из колонок что-то звучит прямо сейчас: весть о начале фразы приходит позже её звука. */
+  private sounding = false;
   private asking = false;
   private paused = false;
   private pace = 2;
@@ -86,18 +91,26 @@ export class Room {
   private lastTurn: Array<{ n: number; text: string }> = [];
   private turn = 0;
   private closed = false;
-  private readonly murmurs: Array<{ text: string; speech: Speech }> = [];
+  private murmurs: Array<{ text: string; speech: Speech }> = [];
+  /** Что ещё озвучить впрок, пока говорит ученик. */
+  private toLearn: string[] = [];
+  /** Когда отзвучит первая фраза хода: до этого мига должна поспеть вторая. */
+  private firstOver: number | null = null;
+  private firstMs = 0;
+  /** Тишина между первой фразой ответа и второй, мс. */
+  readonly gaps: number[] = [];
   private murmurTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly d: RoomDeps) {
     this.lesson = d.lesson((event) => this.event(event));
+    this.toLearn = this.allToLearn();
     const { transcribe, detector } = d;
     this.ears =
       transcribe && detector
         ? new Ears({
             transcribe,
             turnEnd: d.turnEnd,
-            tutor: () => ({ speaking: this.speaking, asking: this.asking }),
+            tutor: () => ({ speaking: this.speaking || this.sounding, asking: this.asking }),
             penBusy: () => this.penDown || this.now() - this.penAt < PEN_REST_MS,
             isEcho: (text) => this.echo.isOwnVoice(text),
             leaky: () => this.leak.audible,
@@ -135,7 +148,7 @@ export class Room {
     }
     if (event.type !== 'say') {
       this.d.send(event);
-      if (event.type === 'end-of-turn') void this.learnMurmurs();
+      if (event.type === 'end-of-turn') void this.learn();
       return;
     }
     if (event.turn !== this.turn) {
@@ -143,20 +156,36 @@ export class Room {
       this.lastTurn = [];
     }
     this.lastTurn.push({ n: event.n, text: event.text });
-    if (this.lastTurn.length === 1) this.stage('написано');
+    if (this.lastTurn.length === 1) {
+      this.stage('написано');
+      this.firstMs = 0;
+      this.firstOver = null;
+    }
     this.d.send({ ...event, text: withoutStress(event.text) });
     void this.speak(event.turn, event.n, event.text);
   }
 
-  /** Озвучить «Так…» заранее, пока говорит ученик: в нужный миг синтез сам занял бы секунду. */
-  private async learnMurmurs(): Promise<void> {
-    const text = MURMURS[this.d.language][this.murmurs.length];
+  private allToLearn(): string[] {
+    return [...MURMURS[this.d.language], ...(this.d.voice?.keeps ? OPENERS[this.d.language] : [])];
+  }
+
+  /** Озвучить «Так…» и частые начала ответов заранее: в нужный миг синтез занял бы секунду. */
+  private async learn(): Promise<void> {
     const { voice } = this.d;
-    if (!text || !voice || this.quiet) return;
-    try {
-      this.murmurs.push({ text, speech: await voice.say(text, { language: this.d.language, voice: this.voiceNumber }) });
-    } catch {
-      // Перебили — выучит после следующего хода.
+    const { turn } = this;
+    while (voice && !this.quiet && !this.closed && turn === this.turn && !this.ears?.listening) {
+      const [text] = this.toLearn;
+      if (text === undefined) return;
+      const number = this.voiceNumber;
+      try {
+        const speech = await voice.say(text, { language: this.d.language, voice: number, keep: true });
+        if (number !== this.voiceNumber || this.toLearn[0] !== text) continue;
+        this.toLearn.shift();
+        if (MURMURS[this.d.language].includes(text)) this.murmurs.push({ text, speech });
+      } catch {
+        // Перебили — доучит после следующего хода.
+        return;
+      }
     }
   }
 
@@ -179,11 +208,14 @@ export class Room {
       return;
     }
     try {
-      const first = this.lastTurn[0]?.n === n;
+      const [opening, second] = this.lastTurn;
+      const first = opening?.n === n;
+      // Готовое начало короткое: вторая фраза должна поспеть к его концу.
+      const soon = first || (second?.n === n && isOpener(opening?.text ?? ''));
       const whole = speechRuns(text, this.d.language);
-      const runs = first ? whole.flatMap((run, i) => (i === 0 ? (headAndTail(run.text) ?? [run.text]) : [run.text]).map((t) => ({ ...run, text: t }))) : whole;
+      const runs = soon ? whole.flatMap((run, i) => (i === 0 ? (headAndTail(run.text) ?? [run.text]) : [run.text]).map((t) => ({ ...run, text: t }))) : whole;
       // В очередь голоса — всё сразу: иначе следующая фраза встанет между кусками этой.
-      const spoken = runs.map((run) => voice.say(run.text, { language: run.language, speed: PACES[this.pace], hurry: first, voice: this.voiceNumber }));
+      const spoken = runs.map((run) => voice.say(run.text, { language: run.language, speed: PACES[this.pace], hurry: soon, voice: this.voiceNumber }));
       for (const s of spoken) void s.catch(() => undefined);
       const parts: Speech[] = [];
       let sent = false;
@@ -191,11 +223,16 @@ export class Room {
         try {
           const part = await (spoken[i] as Promise<Speech>);
           if (this.closed || turn !== this.turn) return;
-          if (!first) {
+          if (!soon) {
             parts.push(part);
             continue;
           }
-          if (!sent) this.stage('озвучено');
+          if (first && !sent) this.stage('озвучено');
+          if (first) {
+            const ms = (part.samples.length / part.sampleRate) * 1000;
+            this.firstMs += ms;
+            if (this.firstOver !== null) this.firstOver += ms;
+          } else if (!sent && this.firstOver !== null) this.gaps.push(Math.max(0, this.now() - this.firstOver));
           sent = true;
           this.d.send({ type: 'audio', turn, n, ...part, share: run.text.length / text.length, more: i < runs.length - 1 });
         } catch (error) {
@@ -234,6 +271,7 @@ export class Room {
   /** Кусок микрофона: 512 отсчётов, 16 кГц; `playing` — громкость колонок в этот же миг. */
   mic(frame: Float32Array, playing = 0): void {
     const own = this.leak.explains(loudness(frame), playing);
+    this.sounding = playing > SOUND;
     if (!this.ears || !this.d.detector || this.muted || this.quiet || this.closed) return;
     this.ears.frame(frame, this.d.detector.speech(frame), own);
   }
@@ -244,7 +282,10 @@ export class Room {
   }
 
   setVoice(n: number): void {
+    if (n === this.voiceNumber) return;
     this.voiceNumber = n;
+    this.murmurs = [];
+    this.toLearn = this.allToLearn();
   }
 
   /** Страница дошла до строки ленты. */
@@ -263,6 +304,7 @@ export class Room {
     if (this.saidAt !== null && turn !== this.saidIn) {
       const delay = this.now() - this.saidAt;
       this.delays.push(delay);
+      this.firstOver = this.now() + this.firstMs;
       this.saidAt = null;
       this.d.log?.(`ответ зазвучал через ${(delay / 1000).toFixed(1)} с (${this.stages.join(', ')})`);
       this.stages = [];

@@ -59,8 +59,8 @@ interface TapeItem {
 }
 
 const NOT_LETTER = '(?!\\p{L})';
-const SAYS_RIGHT = new RegExp(`^(?:да|верно|правильно|точно|именно|отлично|супер|молодец|вс[её] так|всё верно|yes|right|correct|exactly|great|perfect|נכון|מצוין|בדיוק|כן)${NOT_LETTER}`, 'iu');
-const SAYS_WRONG = new RegExp(`^(?:нет|не совсем|не так|неверно|неправильно|почти|мимо|no|not quite|wrong|almost|incorrect|לא|כמעט)${NOT_LETTER}`, 'iu');
+const SAYS_RIGHT = new RegExp(`^(?:да|верно|ход верный|правильно|точно|именно|отлично|супер|молодец|вс[её] так|всё верно|yes|right|correct|exactly|great|perfect|נכון|מצוין|בדיוק|כן)${NOT_LETTER}`, 'iu');
+const SAYS_WRONG = new RegExp(`^(?:нет|не совсем|не так|пока не|не сходится|неверно|неправильно|почти|мимо|no|not quite|wrong|almost|incorrect|לא|כמעט)${NOT_LETTER}`, 'iu');
 const HEDGE = /почти|но\s|однако|не\s|almost|but\s|אבל/iu;
 
 /** Репетитор спорит с тем, что насчитала программа. */
