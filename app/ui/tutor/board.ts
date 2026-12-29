@@ -85,7 +85,12 @@ function handLine(text: string, className = ''): HTMLElement {
     for (const word of part.split(/(\s+)/u)) {
       if (!word) continue;
       if (/^\s+$/u.test(word)) line.append(' ');
-      else line.append(tag('span', HEBREW.test(word) ? 'word he' : 'word', word));
+      else {
+        const el = tag('span', HEBREW.test(word) ? 'word he' : 'word');
+        // В рукописном шрифте нет приставного ударения: ставим его над буквой сами.
+        for (const bit of word.split(/(\p{L}\u0301)/u)) if (bit) el.append(bit.endsWith('\u0301') ? tag('span', 'stressed', bit[0]) : bit);
+        line.append(el);
+      }
     }
   }
   return line;

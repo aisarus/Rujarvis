@@ -253,7 +253,8 @@ async function stage(): Promise<void> {
   check('снимок доски для репетитора есть', Boolean(snap?.look?.png && snap.look.png.length > 3000), snap?.look?.text.replace(/\n/gu, ' / '));
   if (snap?.look?.png) writeFileSync(path.join(shots, '7-снимок-для-репетитора.png'), Buffer.from(snap.look.png));
   await settle();
-  await tools(got, send);
+  // Кнопки ленты проверка ищет по русским подписям; с `--en` смотрим только вид.
+  if (!process.argv.includes('--en')) await tools(got, send);
   send({ type: 'finished', report: { minutes: 24, own: 5, helped: 2, failed: 1, mistakes: ['Медиана для n = 50: забыто умножение на ширину интервала'], cards: 2, summary: 'Середину находишь уверенно, а формулу собираешь с пропуском ширины. В следующий раз начнём с неё.', replies: 31, tokens: 12_430 } });
   await wait(1200);
   await shot('8-итог');
